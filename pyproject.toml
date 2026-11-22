@@ -1,0 +1,48 @@
+[project]
+name = "webhook-processor"
+version = "0.1.0"
+description = "Idempotent payment webhook processor: HMAC verification, inbox/outbox, exactly-once ledger effect."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+
+# TODO(you, S0): pin EXACT versions (== only, no ranges, no latest) once `uv` is installed:
+#   uv add fastapi "uvicorn[standard]" pydantic pydantic-settings boto3 <DRIVER>
+#   uv add --dev pytest pytest-asyncio httpx testcontainers ruff
+# then `uv lock` and commit uv.lock. <DRIVER> is Decision 1 in docs/adr/0001-stack.md.
+dependencies = [
+    "boto3>=1.44.9",
+    "fastapi>=0.165.0",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[project.optional-dependencies]
+dev = []
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+asyncio_mode = "auto"
+addopts = '-m "not slow and not integration"'
+markers = [
+    "slow: long-running (load, soak, chaos)",
+    "integration: needs docker (postgres, localstack)",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+    "testcontainers>=4.15.0",
+]
