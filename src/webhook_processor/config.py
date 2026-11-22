@@ -1,31 +1,90 @@
-"""S1: typed settings. Every tunable lives here and in .env.example, nowhere else."""
+"""Typed settings. Every tunable lives here and in .env.example, nowhere else.
 
-# TODO(you, S1) -- pydantic-settings, v2 API.
-#
-# class Settings(BaseSettings):
-#     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
-#
-#     database_url: str
-#     webhook_secrets: list[str]         # first = current, rest = previous (rotation).
-#                                        # DECISION: env gives a comma string. Parse it with a
-#                                        # field_validator(mode="before") or a NoDecode annotation;
-#                                        # pydantic-settings tries JSON for list fields by default,
-#                                        # which will break on "a,b". Find out and handle it.
-#     signature_tolerance_seconds: int = 300
-#     max_body_bytes: int = 65_536
-#     db_pool_min: int = 2
-#     db_pool_max: int = 20
-#     aws_endpoint_url: str | None       # set for LocalStack, None on real AWS
-#     queue_name: str
-#     dlq_name: str
-#     max_receive_count: int = 5
-#     relay_batch_size: int = 10         # SQS send_message_batch caps at 10 entries. Why does
-#                                        # a bigger number here buy nothing?
-#
-# @lru_cache
-# def get_settings() -> Settings: ...   # cached so FastAPI Depends() does not re-parse env per request
-#
-# Validation you must add (fail at startup, not at 3am):
-#   - webhook_secrets non-empty and each >= 32 chars
-#   - db_pool_max <= the Postgres max_connections budget you wrote in the ADR
-#   - relay_batch_size between 1 and 10
+Bad configuration fails at startup with a message that never echoes a secret value.
+"""
+
+from functools import lru_cache
+from typing import Annotated
+
+from pydantic import Field, ValidationError, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+MIN_SECRET_LENGTH = 32
+# Connections reserved for migrations, psql, the relay and the worker; the API pool must
+# leave this much of Postgres max_connections free.
+CONNECTION_HEADROOM = 10
+
+
+class ConfigError(Exception):
+    """Invalid configuration. The message lists setting names and problems, never values."""
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    database_url: str
+    # First entry signs new deliveries; the rest are previous secrets still accepted during
+    # rotation. NoDecode stops pydantic-settings from trying to parse "a,b" as JSON.
+    webhook_secrets: Annotated[list[str], NoDecode]
+    signature_tolerance_seconds: int = Field(300, gt=0, le=3600)
+    max_body_bytes: int = Field(65_536, gt=0, le=1_048_576)
+
+    db_pool_min: int = Field(2, ge=1)
+    db_pool_max: int = Field(20, ge=1)
+    postgres_max_connections: int = Field(100, gt=CONNECTION_HEADROOM)
+
+    aws_endpoint_url: str | None = None  # set for LocalStack, unset on real AWS
+    queue_name: str
+    dlq_name: str
+    max_receive_count: int = Field(5, ge=1, le=1000)
+    # SQS send_message_batch accepts at most 10 entries per call, so a larger value
+    # would only be split again.
+    relay_batch_size: int = Field(10, ge=1, le=10)
+
+    @field_validator("webhook_secrets", mode="before")
+    @classmethod
+    def _split_secrets(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return value
+
+    @field_validator("webhook_secrets")
+    @classmethod
+    def _check_secrets(cls, value: list[str]) -> list[str]:
+        if not value:
+            raise ValueError("at least one secret is required")
+        if any(len(secret) < MIN_SECRET_LENGTH for secret in value):
+            raise ValueError(f"every secret must be at least {MIN_SECRET_LENGTH} characters")
+        return value
+
+    @model_validator(mode="after")
+    def _check_pool_budget(self) -> "Settings":
+        if self.db_pool_min > self.db_pool_max:
+            raise ValueError("db_pool_min must not exceed db_pool_max")
+        ceiling = self.postgres_max_connections - CONNECTION_HEADROOM
+        if self.db_pool_max > ceiling:
+            raise ValueError(
+                f"db_pool_max must not exceed postgres_max_connections - {CONNECTION_HEADROOM}"
+            )
+        return self
+
+
+def load_settings(env_file: str | None = ".env") -> Settings:
+    try:
+        return Settings(_env_file=env_file)
+    except ValidationError as exc:
+        # str(exc) includes the rejected input, which may be a secret: report names only.
+        problems = "; ".join(
+            f"{'.'.join(str(p) for p in err['loc']) or '<settings>'}: {err['msg']}"
+            for err in exc.errors(include_input=False, include_url=False)
+        )
+        raise ConfigError(f"invalid configuration: {problems}") from None
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Cached so FastAPI's Depends() parses the environment once, not per request.
+
+    Tests override it with ``app.dependency_overrides[get_settings]``.
+    """
+    return load_settings()
