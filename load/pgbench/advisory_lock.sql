@@ -1,0 +1,4 @@
+-- S9 variant C: pg_advisory_xact_lock(hashtext(provider || event_id)) then check + insert.
+-- TODO(you): correct but serialises per key and adds a lock round trip. Measure the
+-- throughput cost against variant A. When would you ever prefer it? (e.g. when the effect is
+-- not a single INSERT and cannot be expressed as a unique constraint.)
