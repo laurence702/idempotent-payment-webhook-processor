@@ -4,7 +4,8 @@
 # driver-neutral. Leaning psycopg3 (works behind PgBouncer transaction mode, built-in pool).
 #
 # async def create_pool(settings) -> AsyncConnectionPool:
-#     min_size=settings.db_pool_min, max_size=settings.db_pool_max, open=False, then await pool.open()
+#     min_size=settings.db_pool_min, max_size=settings.db_pool_max, open=False,
+#     then await pool.open()
 #     # Pool sizing is a BUDGET: (api replicas x pool_max) + worker + relay <= Postgres
 #     # max_connections minus headroom. Write that arithmetic in .env.example / the ADR.
 #

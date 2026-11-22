@@ -1,7 +1,7 @@
 """S2: HMAC-SHA256 webhook signature verification with replay protection."""
 
 # Header format (Stripe-style, you may change it but write the ADR line):
-#     X-Signature: t=<unix_seconds>,v1=<hex>[,v1=<hex>]
+#     Stripe-Signature: t=<unix_seconds>,v1=<hex>[,v1=<hex>]
 # Signed string:  f"{t}.".encode() + raw_body        (timestamp is INSIDE the signature,
 #                                                     otherwise an attacker can replay a
 #                                                     captured body with a fresh timestamp)
