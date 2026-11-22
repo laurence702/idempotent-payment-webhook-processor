@@ -1,0 +1,33 @@
+# Budget table (raise one only by lowering another, same commit):
+#   postgres    1 GB memory limit, max_connections=100  (pool arithmetic: see ADR 0001)
+#   localstack  1 GB memory limit
+# TODO(you): verify both tags resolve (`docker manifest inspect <image>`) in make preflight.
+services:
+  postgres:
+    image: postgres:16.6-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports: ["5432:5432"]
+    command: ["postgres", "-c", "max_connections=100"]
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - ./migrations:/docker-entrypoint-initdb.d:ro   # TODO(you): fine for dev; decide if `make migrate` should own this instead
+
+  localstack:
+    image: localstack/localstack:3.8.1
+    environment:
+      SERVICES: sqs
+    ports: ["4566:4566"]
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:4566/_localstack/health | grep -q '\"sqs\": \"running\"'"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
