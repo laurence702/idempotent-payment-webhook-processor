@@ -1,0 +1,39 @@
+# Secrets and local config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.tfstate
+*.tfstate.*
+.terraform/
+*.tfvars
+!*.tfvars.example
+
+# Private material (never tracked or pushed)
+*CENTRAL_MEMORY*.md
+*HANDOFF*.md
+HANDOVER.md
+AGENTS.local.md
+CLAUDE.local.md
+docs/assets/*prompt*
+docs/social/
+scratch/
+*.session.json
+.claude/settings.local.json
+
+# Evidence dumps and build output
+verify-report/
+load/results/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+*.egg-info/
+*.log
+graphify-out/
+.DS_Store
