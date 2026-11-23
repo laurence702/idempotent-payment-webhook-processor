@@ -18,6 +18,11 @@ Python 3.12+, FastAPI, raw SQL (no ORM), Postgres 16, SQS via LocalStack.
   size multiplies per process. Write the pool arithmetic against `max_connections`.
 - **Decision 3, inbox partitioning:** TODO(you, see migrations/001_init.sql). A UNIQUE
   constraint on a partitioned table must include the partition key.
+- **Decision 4, signature verification (S2, 2026-11-22):** Stripe scheme (`t=`, repeated `v1=`,
+  signed `"{t}." + raw body`, HMAC-SHA256 hex) checked against Stripe's webhook docs. Unknown
+  entries and `v0` are ignored; a header with two `t` values or a malformed `v1` is rejected;
+  the timestamp check runs before the HMAC (cheaper, and Stripe's order only matters for logs);
+  all failures return one 401 body. Tolerance is always > 0 (Stripe: 0 disables the check).
 
 ## What is deliberately excluded
 
