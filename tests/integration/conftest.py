@@ -4,6 +4,7 @@ Each test session creates a throwaway database next to the dev one, applies the 
 to it, and drops it at the end, so tests never touch (or depend on) data in the dev database.
 """
 
+import contextlib
 import uuid
 from collections.abc import AsyncIterator, Iterator
 
@@ -15,6 +16,7 @@ from psycopg_pool import AsyncConnectionPool
 from webhook_processor.config import Settings, load_settings
 from webhook_processor.db import create_pool
 from webhook_processor.migrate import apply_migrations
+from webhook_processor.queues import ensure_queues, make_sqs_client
 
 TABLES = "webhook_inbox, outbox, ledger_entries, quarantine"
 
@@ -86,3 +88,30 @@ def count():
             return (await cur.fetchone())[0]
 
     return _count
+
+
+@pytest.fixture
+def sqs_settings(base_settings: Settings) -> Settings:
+    """Settings with queue names unique to the test, so tests never see each other's messages."""
+    suffix = uuid.uuid4().hex[:8]
+    return base_settings.model_copy(
+        update={
+            "queue_name": f"test-{suffix}",
+            "dlq_name": f"test-{suffix}-dlq",
+            "max_receive_count": 3,
+        }
+    )
+
+
+@pytest.fixture
+def sqs(sqs_settings: Settings) -> Iterator:
+    client = make_sqs_client(sqs_settings)
+    yield client
+    for name in (sqs_settings.queue_name, sqs_settings.dlq_name):
+        with contextlib.suppress(client.exceptions.QueueDoesNotExist):
+            client.delete_queue(QueueUrl=client.get_queue_url(QueueName=name)["QueueUrl"])
+
+
+@pytest.fixture
+def queue_url(sqs, sqs_settings: Settings) -> str:
+    return ensure_queues(sqs, sqs_settings)

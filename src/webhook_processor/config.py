@@ -6,7 +6,7 @@ Bad configuration fails at startup with a message that never echoes a secret val
 from functools import lru_cache
 from typing import Annotated
 
-from pydantic import Field, ValidationError, field_validator, model_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 MIN_SECRET_LENGTH = 32
@@ -36,12 +36,18 @@ class Settings(BaseSettings):
     db_acquire_timeout_seconds: float = Field(2.0, gt=0, le=30)
 
     aws_endpoint_url: str | None = None  # set for LocalStack, unset on real AWS
+    aws_default_region: str = "us-east-1"
+    # Unset on real AWS, where boto3's credential chain applies.
+    aws_access_key_id: SecretStr | None = None
+    aws_secret_access_key: SecretStr | None = None
     queue_name: str
     dlq_name: str
     max_receive_count: int = Field(5, ge=1, le=1000)
     # SQS send_message_batch accepts at most 10 entries per call, so a larger value
     # would only be split again.
     relay_batch_size: int = Field(10, ge=1, le=10)
+    # Idle sleep between empty polls; each sleep is jittered to 0.5x to 1.5x of this value.
+    relay_poll_interval_seconds: float = Field(0.5, gt=0, le=60)
 
     @field_validator("webhook_secrets", mode="before")
     @classmethod
