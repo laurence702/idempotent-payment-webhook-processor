@@ -1,5 +1,211 @@
-"""S6: SQS consumer that applies each event's ledger effect once. Not implemented yet.
+"""S6: SQS consumer. Applies each event's ledger effect once.
 
 The message is thin (ADR 0001, decision 6): the worker reads the inbox row by id and takes
-provider and event_id from it, not from the message.
+provider and event_id from it, never from the message. A message is deleted only after the
+transaction that wrote the ledger row has committed.
 """
+
+import asyncio
+import contextlib
+import json
+import logging
+import random
+import signal
+from enum import StrEnum
+from typing import Any
+
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from webhook_processor.config import Settings, load_settings
+from webhook_processor.db import create_pool, transaction
+from webhook_processor.queues import ensure_queues, make_sqs_client
+from webhook_processor.schemas import MalformedEvent, UnsupportedEventType, parse_event
+from webhook_processor.store import quarantine
+
+log = logging.getLogger(__name__)
+
+SQS_BATCH_LIMIT = 10  # receive_message and delete_message_batch both cap at 10
+_UNKNOWN_PROVIDER = "unknown"
+_MAX_PROVIDER_CHARS = 64
+
+
+class HandleResult(StrEnum):
+    PROCESSED = "processed"  # ledger row written, inbox marked processed
+    DUPLICATE = "duplicate"  # inbox already processed: a redelivery, nothing written
+    POISON = "poison"  # can never succeed; recorded in quarantine, safe to delete
+
+
+def _read_message(body: str) -> tuple[int | None, str]:
+    """Return (inbox_id, provider hint). The hint is only used to label a quarantine row when
+    the inbox row cannot be found; it never selects what gets written to the ledger."""
+    try:
+        msg = json.loads(body)
+    except ValueError:
+        return None, _UNKNOWN_PROVIDER
+    if not isinstance(msg, dict):
+        return None, _UNKNOWN_PROVIDER
+    provider = msg.get("provider")
+    hint = provider[:_MAX_PROVIDER_CHARS] if isinstance(provider, str) else _UNKNOWN_PROVIDER
+    inbox_id = msg.get("inbox_id")
+    if isinstance(inbox_id, bool) or not isinstance(inbox_id, int):
+        return None, hint
+    return inbox_id, hint
+
+
+async def handle_message(conn: AsyncConnection, body: str) -> HandleResult:
+    """Apply one thin message inside the caller's transaction (``db.transaction``).
+
+    The inbox row is locked FOR UPDATE, so a second worker holding a redelivery of the same
+    message waits, then sees ``processed`` and does nothing. The ledger UNIQUE constraint is
+    still what makes a double write impossible; the lock only avoids the wasted attempt.
+    Exceptions other than the poison cases propagate: the caller rolls back and SQS redelivers.
+    """
+    inbox_id, provider_hint = _read_message(body)
+    if inbox_id is None:
+        await quarantine(conn, provider_hint, None, "poison", body.encode())
+        return HandleResult.POISON
+
+    cur = await conn.execute(
+        "SELECT provider, event_id, raw_body, status FROM webhook_inbox WHERE id = %s FOR UPDATE",
+        (inbox_id,),
+    )
+    row = await cur.fetchone()
+    if row is None:
+        # Pruned before consumption, or a message that never came from the relay.
+        await quarantine(conn, provider_hint, None, "poison", body.encode())
+        return HandleResult.POISON
+    provider, event_id, raw_body, status = row
+    if status == "processed":
+        return HandleResult.DUPLICATE
+    if status == "quarantined":
+        return HandleResult.POISON
+
+    raw = raw_body.encode()
+    try:
+        event = parse_event(raw)
+        if event.id != event_id:
+            raise MalformedEvent(("id:mismatch_with_inbox_row",))
+    except (MalformedEvent, UnsupportedEventType):
+        # The receiver parsed this body before storing it, so a failure here means the row
+        # was altered or the schema changed: retrying cannot help.
+        await conn.execute(
+            "UPDATE webhook_inbox SET status = 'quarantined' WHERE id = %s", (inbox_id,)
+        )
+        await quarantine(conn, provider, event_id, "poison", raw)
+        return HandleResult.POISON
+
+    effect = event.ledger_effect()
+    await conn.execute(
+        "INSERT INTO ledger_entries (provider, event_id, account_id, amount_minor, currency) "
+        "VALUES (%s, %s, %s, %s, %s) "
+        "ON CONFLICT (provider, event_id) DO NOTHING",
+        (provider, event_id, effect.account_id, effect.amount_minor, effect.currency),
+    )
+    await conn.execute("UPDATE webhook_inbox SET status = 'processed' WHERE id = %s", (inbox_id,))
+    return HandleResult.PROCESSED
+
+
+def backoff_seconds(receive_count: int, settings: Settings) -> int:
+    """Full-jitter exponential backoff for change_message_visibility: uniform in
+    [0, min(cap, base * 2**(receive_count - 1))], so retries from many messages spread out."""
+    ceiling = min(
+        settings.worker_backoff_cap_seconds,
+        settings.worker_backoff_base_seconds * 2 ** max(receive_count - 1, 0),
+    )
+    return int(random.uniform(0, ceiling))
+
+
+def delete_batch(sqs: Any, queue_url: str, messages: list[dict]) -> list[str]:
+    """Delete ``messages``; return the ids SQS refused. Like send_message_batch, the call returns
+    HTTP 200 with a "Failed" list. A message that stays undeleted is redelivered and absorbed by
+    the ledger constraint, so a failure here costs a repeat, never a wrong ledger."""
+    if len(messages) > SQS_BATCH_LIMIT:
+        raise ValueError(f"at most {SQS_BATCH_LIMIT} messages per batch, got {len(messages)}")
+    if not messages:
+        return []
+    resp = sqs.delete_message_batch(
+        QueueUrl=queue_url,
+        Entries=[{"Id": m["MessageId"], "ReceiptHandle": m["ReceiptHandle"]} for m in messages],
+    )
+    failed = [f["Id"] for f in resp.get("Failed", [])]
+    for f in resp.get("Failed", []):
+        log.warning("sqs refused delete of %s: %s", f["Id"], f.get("Code"))
+    return failed
+
+
+async def process_one(pool: AsyncConnectionPool, message: dict) -> HandleResult:
+    async with transaction(pool) as conn:
+        return await handle_message(conn, message["Body"])
+
+
+async def run_once(pool: AsyncConnectionPool, sqs: Any, queue_url: str, settings: Settings) -> int:
+    """Receive one batch, handle each message in its own transaction, delete the ones that
+    committed, back off the ones that failed. Return how many messages were deleted."""
+    resp = await asyncio.to_thread(
+        sqs.receive_message,
+        QueueUrl=queue_url,
+        MaxNumberOfMessages=settings.worker_batch_size,
+        WaitTimeSeconds=settings.worker_wait_seconds,
+        AttributeNames=["ApproximateReceiveCount"],
+    )
+    done: list[dict] = []
+    for message in resp.get("Messages", []):
+        try:
+            result = await process_one(pool, message)
+        except Exception:
+            log.exception(
+                "message %s failed; rolled back, will be redelivered", message["MessageId"]
+            )
+            count = int(message.get("Attributes", {}).get("ApproximateReceiveCount", "1"))
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(
+                    sqs.change_message_visibility,
+                    QueueUrl=queue_url,
+                    ReceiptHandle=message["ReceiptHandle"],
+                    VisibilityTimeout=backoff_seconds(count, settings),
+                )
+            continue
+        if result is HandleResult.POISON:
+            log.warning("message %s quarantined as poison", message["MessageId"])
+        done.append(message)
+    failed = await asyncio.to_thread(delete_batch, sqs, queue_url, done)
+    return len(done) - len(failed)
+
+
+async def run_worker(
+    pool: AsyncConnectionPool,
+    sqs: Any,
+    queue_url: str,
+    settings: Settings,
+    stop: asyncio.Event,
+) -> None:
+    """Loop until ``stop`` is set. ``stop`` is read between batches, so a batch in progress
+    finishes and the longest wait on SIGTERM is one long poll."""
+    while not stop.is_set():
+        try:
+            await run_once(pool, sqs, queue_url, settings)
+        except Exception:
+            log.exception("worker pass failed; will retry")
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), timeout=1.0)
+
+
+async def main() -> None:
+    settings = load_settings()
+    sqs = make_sqs_client(settings)
+    queue_url = await asyncio.to_thread(ensure_queues, sqs, settings)
+    pool = await create_pool(settings)
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop.set)
+    try:
+        await run_worker(pool, sqs, queue_url, settings, stop)
+    finally:
+        await pool.close()
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    asyncio.run(main())

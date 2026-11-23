@@ -48,6 +48,13 @@ class Settings(BaseSettings):
     relay_batch_size: int = Field(10, ge=1, le=10)
     # Idle sleep between empty polls; each sleep is jittered to 0.5x to 1.5x of this value.
     relay_poll_interval_seconds: float = Field(0.5, gt=0, le=60)
+    worker_batch_size: int = Field(10, ge=1, le=10)  # receive_message caps at 10
+    # Long-poll length. SIGTERM waits at most this long, so keep it well under the stop grace.
+    worker_wait_seconds: int = Field(5, ge=0, le=20)
+    # A failed message becomes visible again after a full-jitter delay of up to
+    # min(cap, base * 2**(receives - 1)) seconds.
+    worker_backoff_base_seconds: int = Field(2, ge=1, le=60)
+    worker_backoff_cap_seconds: int = Field(60, ge=1, le=900)
 
     @field_validator("webhook_secrets", mode="before")
     @classmethod

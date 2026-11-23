@@ -1,9 +1,11 @@
-"""Idempotency specs. S3 tests run against real Postgres (`make up`); S5/S6 stay skipped."""
+"""Idempotency specs against real Postgres and LocalStack (`make up`)."""
 
 import asyncio
+import json
 
 import pytest
 
+from webhook_processor import relay, worker
 from webhook_processor.db import transaction
 from webhook_processor.store import ClaimResult, claim_event, hash_payload, quarantine
 
@@ -158,13 +160,69 @@ async def test_quarantine_accepts_an_unknown_event_id(pool, count):
     assert await count(pool, "quarantine") == 1
 
 
-@pytest.mark.skip(reason="S6: needs the worker; relay half: test_relay.py crash-window test")
-async def test_relay_double_publish_still_yields_one_ledger_row(): ...  # the crash window
+def _event_body(event_id: str = "evt_1") -> str:
+    return json.dumps(
+        {
+            "id": event_id,
+            "type": "payment_intent.succeeded",
+            "created": 1_700_000_000,
+            "data": {"object": {"id": "pi_1", "amount": 1250, "currency": "usd", "customer": "c1"}},
+        }
+    )
 
 
-@pytest.mark.skip(reason="S6: worker")
-async def test_worker_redelivery_yields_one_ledger_row(): ...
+async def _drain_worker(pool, sqs, queue_url, settings, passes: int = 3) -> None:
+    for _ in range(passes):
+        await worker.run_once(pool, sqs, queue_url, settings)
 
 
-@pytest.mark.skip(reason="S6: worker")
-async def test_poison_message_is_quarantined_and_does_not_block_the_queue(): ...
+async def test_relay_double_publish_still_yields_one_ledger_row(
+    pool, count, sqs, queue_url, sqs_settings
+):
+    """The relay crash window: SQS accepted the message but the commit never happened, so the
+    row is published again. Two messages reach the worker; the ledger gets one row."""
+    body = _event_body()
+    await claim(pool, payload_hash=hash_payload(body.encode()), body=body)
+    assert await relay.run_once(pool, sqs, queue_url, sqs_settings) == 1
+    async with pool.connection() as conn:
+        await conn.execute("UPDATE outbox SET published_at = NULL")
+    assert await relay.run_once(pool, sqs, queue_url, sqs_settings) == 1
+
+    await _drain_worker(pool, sqs, queue_url, sqs_settings)
+    assert await count(pool, "ledger_entries") == 1
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT status FROM webhook_inbox")
+        assert await cur.fetchall() == [("processed",)]
+
+
+async def test_worker_redelivery_yields_one_ledger_row(pool, count):
+    body = _event_body()
+    await claim(pool, payload_hash=hash_payload(body.encode()), body=body)
+    message = json.dumps({"inbox_id": 1, "provider": "stripe", "event_id": "evt_1"})
+    results = []
+    for _ in range(3):
+        async with transaction(pool) as conn:
+            results.append(await worker.handle_message(conn, message))
+    assert results == [
+        worker.HandleResult.PROCESSED,
+        worker.HandleResult.DUPLICATE,
+        worker.HandleResult.DUPLICATE,
+    ]
+    assert await count(pool, "ledger_entries") == 1
+
+
+async def test_poison_message_is_quarantined_and_does_not_block_the_queue(
+    pool, count, sqs, queue_url, sqs_settings
+):
+    body = _event_body()
+    await claim(pool, payload_hash=hash_payload(body.encode()), body=body)
+    sqs.send_message(QueueUrl=queue_url, MessageBody="not json at all")
+    sqs.send_message(QueueUrl=queue_url, MessageBody=json.dumps({"inbox_id": 9999}))
+    await relay.run_once(pool, sqs, queue_url, sqs_settings)
+
+    await _drain_worker(pool, sqs, queue_url, sqs_settings)
+    assert await count(pool, "quarantine") == 2
+    assert await count(pool, "ledger_entries") == 1
+    attrs = sqs.get_queue_attributes(QueueUrl=queue_url, AttributeNames=["All"])["Attributes"]
+    assert attrs["ApproximateNumberOfMessages"] == "0"
+    assert attrs["ApproximateNumberOfMessagesNotVisible"] == "0"

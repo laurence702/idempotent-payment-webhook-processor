@@ -99,6 +99,9 @@ def sqs_settings(base_settings: Settings) -> Settings:
             "queue_name": f"test-{suffix}",
             "dlq_name": f"test-{suffix}-dlq",
             "max_receive_count": 3,
+            "worker_wait_seconds": 1,
+            "worker_backoff_base_seconds": 1,
+            "worker_backoff_cap_seconds": 1,  # int(uniform(0, 1)) is 0: retries are immediate
         }
     )
 
