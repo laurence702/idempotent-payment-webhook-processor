@@ -2,7 +2,7 @@
 # The done-check. Deliberately fails until S10: a verify that passes without
 # checking anything is worse than none.
 #
-# TODO(you, S10): exit 0 only after ALL of these, writing verify-report/summary.md:
+# TODO(S10): exit 0 only after ALL of these, writing verify-report/summary.md:
 #   1. make lint && make test            (unit + integration)
 #   2. make up                           (compose healthy)
 #   3. seeded 100k-event run -> load/reconcile.py passes (invariant 6)

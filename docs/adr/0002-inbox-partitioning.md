@@ -1,6 +1,6 @@
 # 0002. The inbox is not partitioned
 
-Status: accepted (2026-11-22), confirmed by the maintainer
+Status: accepted (2026-11-22)
 
 ## Context
 

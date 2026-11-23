@@ -1,24 +1,42 @@
-# payment-webhook-processor
+# idempotent-payment-webhook-processor
 
 [![license: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-<!-- TODO(S10): CI badge, tech badges with pinned versions, from .agents/templates/README.template.md -->
+<!-- TODO(S10): CI badge and tech badges with pinned versions -->
 
 An idempotent payment webhook processor: HMAC-verified FastAPI receiver, Postgres inbox and
-outbox, SQS relay with a dead-letter queue, and a worker that applies each event to a ledger
-exactly once.
+outbox, SQS relay with a dead-letter queue, and a worker that applies each event to a ledger once.
+Delivery from the provider is at-least-once; the design makes the ledger effect once per event.
 
 It is not a payments product. It uses synthetic events, integrates no real provider, and is not
-deployed to AWS (Terraform is validated against LocalStack only).
+deployed to AWS (Terraform will be validated against LocalStack only).
+
+## Status
+
+Work in progress. Built and tested:
+
+- Typed settings that fail at startup without echoing secrets.
+- Stripe-shaped event schemas (`payment_intent.succeeded`, `charge.refunded`) with strict parsing.
+- Signature verification: Stripe's `Stripe-Signature` header format (`t=`, repeated `v1=`, HMAC-SHA256
+  over `"{t}." + raw body`), checked against Stripe's webhook documentation; not tested against
+  Stripe's own libraries.
+- Postgres schema and migration runner, and the idempotency store: one
+  `INSERT ... ON CONFLICT DO NOTHING` claims an event, and a reused id with a different payload is
+  quarantined.
+- The HTTP receiver: `POST /webhooks/stripe`, `/healthz`, `/readyz`. It acknowledges only after
+  the inbox and outbox rows have committed.
+
+Not built yet: the SQS relay, the worker and ledger application, metrics, Terraform, load and
+chaos tests, and `make verify` (the end-to-end done-check).
 
 ## The question it answers
 
 > When a payment provider delivers the same webhook many times, concurrently, over a bad
-> network, does money move exactly once, and what does that cost at millions of events?
+> network, does money move once, and what does that cost at millions of events?
 
 ## Architecture
 
-<!-- TODO(S10): rendered image at docs/assets/architecture-diagram.png plus the Mermaid below -->
+<!-- TODO(S10): rendered architecture image plus the Mermaid below -->
 
 ```mermaid
 flowchart LR
@@ -38,22 +56,33 @@ flowchart LR
     end
 ```
 
+Stages 3 and 4 are designed but not implemented yet.
+
 ## Benchmarks
 
 None yet. Numbers appear in [docs/benchmarks.md](docs/benchmarks.md) only after recorded runs.
 
 ## Run locally
 
+Needs Docker and [uv](https://docs.astral.sh/uv/).
+
 ```bash
-make bootstrap
-make preflight
-make up
-make verify
+make bootstrap   # creates .env with a generated signing secret and database password
+make up          # Postgres and LocalStack
+make test        # unit and integration tests
+set -a; . ./.env; set +a; uv run uvicorn --factory webhook_processor.receiver:create_app --app-dir src --port 8000
+```
+
+In a second terminal, send a signed synthetic event (run it twice to see `duplicate`):
+
+```bash
+set -a; . ./.env; set +a; uv run python scripts/send_webhook.py evt_1 1250
 ```
 
 ## Known limitations
 
-- Work in progress: slices S1 to S10 are tracked in the build plan, not yet implemented.
+- Slices after the receiver are not implemented (see Status).
+- `pyproject.toml` uses version ranges; `uv.lock` pins the exact resolved versions.
 - Real Lambda concurrency limits cannot be measured on LocalStack; any such note is analysis, not measurement.
 
 ## License

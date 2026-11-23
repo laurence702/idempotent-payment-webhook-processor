@@ -1,6 +1,6 @@
 -- S9 variant A: INSERT ... ON CONFLICT DO NOTHING (production path).
 -- Run: pgbench -n -c 50 -j 4 -T 60 -f load/pgbench/on_conflict.sql <db>
--- TODO(you): \set eid random(1, :keyspace)  (small keyspace = high contention, large = mostly unique)
+-- TODO: \set eid random(1, :keyspace)  (small keyspace = high contention, large = mostly unique)
 --   BEGIN; INSERT INTO webhook_inbox(provider,event_id,payload_hash,raw_body)
 --          VALUES ('payment', 'e' || :eid, '\x00', '{}') ON CONFLICT DO NOTHING; COMMIT;
 -- Run at keyspace 1, 1000, 10M. Record tps, latency avg/stddev, and CPUs. Keyspace 1 is the

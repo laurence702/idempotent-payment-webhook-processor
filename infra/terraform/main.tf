@@ -1,7 +1,7 @@
 # S8: SQS queue + DLQ + redrive (+ Lambda later). Validated against LocalStack, never applied
 # to real AWS (the $0 rule). No credentials or account ids in this file; use variables.
 #
-# TODO(you):
+# TODO:
 #  - provider "aws" with endpoints { sqs = var.aws_endpoint_url } for LocalStack, skip_* flags
 #    for credentials/metadata checks. Variable values live in terraform.tfvars (gitignored);
 #    ship terraform.tfvars.example with placeholders.

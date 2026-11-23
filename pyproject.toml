@@ -1,15 +1,13 @@
 [project]
 name = "webhook-processor"
 version = "0.1.0"
-description = "Idempotent payment webhook processor: HMAC verification, inbox/outbox, exactly-once ledger effect."
+description = "Idempotent payment webhook processor: HMAC verification, inbox/outbox, one ledger effect per event."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }
 
-# TODO(you, S0): pin EXACT versions (== only, no ranges, no latest) once `uv` is installed:
-#   uv add fastapi "uvicorn[standard]" pydantic pydantic-settings boto3 <DRIVER>
-#   uv add --dev pytest pytest-asyncio httpx testcontainers ruff
-# then `uv lock` and commit uv.lock. <DRIVER> is Decision 1 in docs/adr/0001-stack.md.
+# Ranges here; uv.lock pins the exact resolved versions. The Postgres driver is Decision 1 in
+# docs/adr/0001-stack.md.
 dependencies = [
     "boto3>=1.44.9",
     "fastapi>=0.165.0",

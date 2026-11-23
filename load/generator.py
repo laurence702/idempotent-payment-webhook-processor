@@ -4,7 +4,7 @@
 #          --duplicate-of <event_id|none> --out load/results/<run_id>/
 #
 # Unit note: the parameter is `--events` (the unit this project counts). Never label a
-# number "transactions" unless the code's unit is transactions (CLAUDE.md 2e).
+# number "transactions" unless the code's unit is transactions (see AGENTS.md).
 #
 # 1. rng = random.Random(seed)        # ONE rng, no global random, no time-based ids:
 #                                     # same seed must give byte-identical output

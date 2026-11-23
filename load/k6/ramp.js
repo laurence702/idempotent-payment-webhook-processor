@@ -1,6 +1,6 @@
 // S9: unique events, ramp until something breaks. Goal: find THIS machine's saturation point.
 //
-// TODO(you):
+// TODO:
 //  - read load/results/<run_id>/events.ndjson via SharedArray; each iteration posts the next
 //    pre-signed event (signatures from the generator; no signing cost in the hot loop, but
 //    note the timestamp tolerance: pre-signed events go stale. How do you handle that?

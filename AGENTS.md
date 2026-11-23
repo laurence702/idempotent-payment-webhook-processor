@@ -2,7 +2,7 @@
 
 ## What this repo is
 An idempotent payment webhook processor: HMAC-verified receiver (FastAPI), Postgres inbox and
-outbox, SQS relay, and a worker that applies each event to a ledger exactly once. Synthetic
+outbox, SQS relay, and a worker that applies each event to a ledger once. Synthetic
 events only; no real payment provider is integrated.
 
 ## Invariants (every change must keep these true, and a test must prove it)
