@@ -16,6 +16,7 @@ ALL_KEYS = [
     "MAX_BODY_BYTES",
     "DB_POOL_MIN",
     "DB_POOL_MAX",
+    "DB_ACQUIRE_TIMEOUT_SECONDS",
     "POSTGRES_MAX_CONNECTIONS",
     "AWS_ENDPOINT_URL",
     "MAX_RECEIVE_COUNT",
@@ -100,3 +101,15 @@ def test_extra_environment_variables_are_ignored(env, monkeypatch):
     env()
     monkeypatch.setenv("POSTGRES_PASSWORD", "unrelated")
     load_settings(env_file=None)
+
+
+def test_acquire_timeout_defaults_to_two_seconds(env):
+    env()
+    assert load_settings(env_file=None).db_acquire_timeout_seconds == 2.0
+
+
+@pytest.mark.parametrize("value", [0, -1, 31])
+def test_acquire_timeout_must_be_positive_and_bounded(env, value):
+    env(DB_ACQUIRE_TIMEOUT_SECONDS=value)
+    with pytest.raises(ConfigError, match="db_acquire_timeout_seconds"):
+        load_settings(env_file=None)

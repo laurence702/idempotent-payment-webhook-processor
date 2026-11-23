@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     db_pool_min: int = Field(2, ge=1)
     db_pool_max: int = Field(20, ge=1)
     postgres_max_connections: int = Field(100, gt=CONNECTION_HEADROOM)
+    # How long a request waits for a free pooled connection before the receiver answers 503.
+    db_acquire_timeout_seconds: float = Field(2.0, gt=0, le=30)
 
     aws_endpoint_url: str | None = None  # set for LocalStack, unset on real AWS
     queue_name: str
