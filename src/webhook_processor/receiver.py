@@ -23,7 +23,13 @@ from webhook_processor.config import Settings, get_settings
 from webhook_processor.db import create_pool, transaction
 from webhook_processor.schemas import MalformedEvent, UnsupportedEventType, parse_event
 from webhook_processor.signature import SignatureError, verify_signature
-from webhook_processor.store import ClaimResult, claim_event, hash_payload, quarantine
+from webhook_processor.store import (
+    ClaimResult,
+    InvariantViolation,
+    claim_event,
+    hash_payload,
+    quarantine,
+)
 
 log = logging.getLogger("webhook_processor.receiver")
 
@@ -135,6 +141,11 @@ async def receive(
         # with a stack trace: 503 + Retry-After tells the provider to come back.
         log.error("database unavailable while recording an event")
         return _unavailable()
+    except InvariantViolation:
+        # A bug or a misconfigured isolation level, not load: 500 rather than 503 so it is not
+        # mistaken for capacity in dashboards. Nothing was recorded, so the retry is safe.
+        log.exception("invariant violated while recording an event")
+        return JSONResponse({"error": "internal error"}, status_code=500)
 
     # The transaction has committed by here.
     if result is ClaimResult.NEW:

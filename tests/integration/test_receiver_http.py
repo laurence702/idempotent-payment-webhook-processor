@@ -201,3 +201,20 @@ async def test_db_down_returns_503_with_retry_after(settings, make_client):
 
 async def test_readyz_is_200_when_database_reachable(client):
     assert (await client.get("/readyz")).json() == {"status": "ready"}
+
+
+async def test_invariant_violation_returns_500_without_detail_and_records_nothing(
+    client, pool, count, monkeypatch
+):
+    from webhook_processor import receiver
+    from webhook_processor.store import InvariantViolation
+
+    async def broken(*args, **kwargs):
+        raise InvariantViolation("secret internal detail")
+
+    monkeypatch.setattr(receiver, "claim_event", broken)
+    resp = await post(client, raw_of(EVENT))
+    assert resp.status_code == 500
+    assert resp.json() == {"error": "internal error"}
+    assert "secret" not in resp.text
+    assert await count(pool, "webhook_inbox") == 0
