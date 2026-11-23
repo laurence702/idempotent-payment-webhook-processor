@@ -11,18 +11,29 @@ the throughput ceiling. The project teaches Postgres internals, so SQL stays exp
 
 Python 3.12+, FastAPI, raw SQL (no ORM), Postgres 16, SQS via LocalStack.
 
-- **Decision 1, Postgres driver:** TODO(you). Options: `psycopg` 3 (standard `%s`, built-in
-  pool, works behind PgBouncer transaction mode) vs `asyncpg` (faster binary protocol,
-  prepared-statement interplay with PgBouncer). Write the choice and what you gave up.
+- **Decision 1, Postgres driver (S3, 2026-11-22, agent's pick, open to overrule):** `psycopg` 3
+  with `psycopg_pool`. Reasons: built-in async pool; standard `%s` parameters with no
+  prepared-statement state to manage, so it works behind PgBouncer in transaction mode; one
+  library for the async app and the sync migration runner. Given up: `asyncpg`'s faster binary
+  protocol. Not measured here: S9 may show the driver is a bottleneck, and the store is the only
+  module that would change. Every connection is set to READ COMMITTED because `claim_event`
+  depends on per-statement snapshots.
 - **Decision 2, uvicorn workers:** TODO(you, after S9 measurement). One process or several; pool
   size multiplies per process. Write the pool arithmetic against `max_connections`.
-- **Decision 3, inbox partitioning:** TODO(you, see migrations/001_init.sql). A UNIQUE
-  constraint on a partitioned table must include the partition key.
+- **Decision 3, inbox partitioning:** proposed in [0002](0002-inbox-partitioning.md): do not
+  partition. A UNIQUE constraint on a partitioned table must include the partition key.
 - **Decision 4, signature verification (S2, 2026-11-22):** Stripe scheme (`t=`, repeated `v1=`,
   signed `"{t}." + raw body`, HMAC-SHA256 hex) checked against Stripe's webhook docs. Unknown
   entries and `v0` are ignored; a header with two `t` values or a malformed `v1` is rejected;
   the timestamp check runs before the HMAC (cheaper, and Stripe's order only matters for logs);
   all failures return one 401 body. Tolerance is always > 0 (Stripe: 0 disables the check).
+- **Decision 5, quarantine and ledger limits (S3, 2026-11-22):** quarantine stores the reason,
+  the sha256 and byte length of the rejected body, and a 256-character excerpt in which digit
+  runs of 12 or more are replaced; never the full body. `store.quarantine` takes the raw bytes
+  and builds the excerpt itself, so a caller cannot pass more; CHECK constraints (excerpt at most
+  512 characters, known reasons) are the backstop. Quarantine commits before the 4xx is sent but
+  not together with any inbox row. `ledger_entries.amount_minor` is signed, non-zero and capped
+  at 10**10 (the same cap as `schemas.py`), enforced by CHECK constraints.
 
 ## What is deliberately excluded
 
