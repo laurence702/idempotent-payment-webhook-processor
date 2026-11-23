@@ -1,12 +1,5 @@
-// S9: same webhook many times, concurrently. Goal: idempotency holds at scale.
-//
-// TODO:
-//  - import { hmac } from 'k6/crypto'; sign `${t}.${body}` per request (fresh t each time,
-//    same body + same event_id: that is exactly a provider retry storm).
-//  - scenario: 'constant-arrival-rate' or 'ramping-arrival-rate' (open model; a closed
-//    'vus' loop slows down when the server slows, hiding the latency you came to measure).
-//  - variant A: 100k requests, ONE event_id.   Oracle: exactly 1 ledger row.
-//  - variant B: 1M requests over 1,000 event_ids. Oracle: exactly 1,000 ledger rows.
-//  - thresholds: http_req_duration p(95) < <your number>, rate of non-2xx == 0 for DUPLICATE
-//    responses (a duplicate must still be 200), http_req_failed < <your number>.
-//  - record run id + CPUs + memory with the result; do not eyeball the numbers.
+// S9, not written yet: the same webhook sent many times concurrently.
+// Open-model arrival rate (a closed VU loop slows down with the server and hides latency).
+// Fresh timestamp and signature per request, same body and event_id, as in a provider retry
+// storm. Variant A: 100k requests with one event_id, expecting 1 ledger row. Variant B: 1M
+// requests over 1,000 event_ids, expecting 1,000 rows. Every duplicate must still answer 2xx.

@@ -1,7 +1,7 @@
 # Budget table (raise one only by lowering another, same commit):
 #   postgres    1 GB memory limit, max_connections=100  (pool arithmetic: see ADR 0001)
 #   localstack  1 GB memory limit
-# TODO: verify both tags resolve (`docker manifest inspect <image>`) in make preflight.
+# Image tags are not yet checked by make preflight.
 services:
   postgres:
     image: postgres:16.6-alpine

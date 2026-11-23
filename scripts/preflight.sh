@@ -4,10 +4,6 @@ set -uo pipefail
 fail=0
 need() { command -v "$1" >/dev/null 2>&1 || { echo "MISSING tool: $1"; fail=1; }; }
 need docker; need uv; need python3
-# TODO(S0/S9): also check
-#   - docker daemon reachable (`docker info`)
-#   - ports 5432 and 4566 free (lsof -i :PORT)
-#   - free disk >= N GB and docker memory limit; print CPUs and memory,
-#     because every benchmark run records them (AGENTS.md: record the setup with every run)
-#   - pinned image tags resolve (docker manifest inspect <image>)
+# Not checked yet: docker daemon reachable, ports 5432 and 4566 free, disk space, image tags
+# resolving, and printing CPUs and memory (every benchmark run records them).
 [ "$fail" -eq 0 ] && echo "preflight ok" || { echo "preflight FAILED"; exit 1; }

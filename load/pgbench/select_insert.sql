@@ -1,4 +1,2 @@
--- S9 variant B: SELECT then INSERT (the naive pattern). Expected to be WRONG under concurrency.
--- TODO: same keyspace as variant A. Count unique-violation errors and lost/duplicate
--- results. This variant exists to show, with numbers, why the check-then-insert race is real.
--- (pgbench reports failed transactions; compare against variant A at identical settings.)
+-- S9 variant B, not written yet: SELECT, then INSERT if missing. Expected to fail under
+-- concurrency; the unique-violation count against variant A at the same settings is the evidence.
