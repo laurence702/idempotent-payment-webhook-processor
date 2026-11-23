@@ -158,7 +158,7 @@ async def test_quarantine_accepts_an_unknown_event_id(pool, count):
     assert await count(pool, "quarantine") == 1
 
 
-@pytest.mark.skip(reason="S5: relay")
+@pytest.mark.skip(reason="S6: needs the worker; relay half: test_relay.py crash-window test")
 async def test_relay_double_publish_still_yields_one_ledger_row(): ...  # the crash window
 
 

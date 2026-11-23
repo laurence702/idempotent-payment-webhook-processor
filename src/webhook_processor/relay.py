@@ -1,35 +1,149 @@
-"""S5: outbox relay. Moves rows from Postgres to SQS, at-least-once."""
+"""S5: outbox relay. Moves outbox rows from Postgres to SQS, at-least-once.
 
-# async def claim_batch(conn, n: int) -> list[OutboxRow]:
-#     SELECT o.id, i.provider, i.event_id, i.raw_body
-#       FROM outbox o JOIN webhook_inbox i ON i.id = o.inbox_id
-#      WHERE o.published_at IS NULL
-#      ORDER BY o.id LIMIT %s
-#      FOR UPDATE OF o SKIP LOCKED
-#     # SKIP LOCKED lets several relay processes run without blocking or double-claiming.
-#     # Explain in a comment: what do you lose versus a plain FOR UPDATE? (ordering guarantees)
-#     # Is strict ordering something this system needs at all? Say why or why not.
-#
-# def publish_batch(sqs, queue_url, rows) -> list[published_ids]:
-#     send_message_batch, max 10 entries and 256 KB total per call.
-#     RESPONSE HAS PARTIAL FAILURE: some entries in "Successful", some in "Failed", and the HTTP
-#     call itself still returns 200. Only mark rows whose entry is in "Successful".
-#     Message body: event_id + provider + the raw body (or an inbox id the worker re-reads?).
-#         DECISION: fat message vs thin message. Trade-offs: size limit, one extra DB read per
-#         message at scale, replay if inbox rows are pruned. Pick and write it down.
-#
-# async def run_once(pool, sqs, settings) -> int:
-#     async with transaction(pool) as conn:
-#         rows = await claim_batch(conn, settings.relay_batch_size)
-#         ok = publish_batch(...)
-#         UPDATE outbox SET published_at = now() WHERE id = ANY(ok_ids)
-#     return len(ok)
-#
-# THE CRASH WINDOW (the thing to be able to explain in an interview):
-#   publish succeeded, process dies BEFORE the UPDATE commits. On restart the row is
-#   unpublished again, so it is sent a second time. That is fine only because the worker is
-#   idempotent (ledger UNIQUE). Which invariant does this lean on? Why can we not make the
-#   publish and the commit atomic, and what would "exactly-once" cost?
-#
-# async def run_forever(...): loop run_once; if returned 0, sleep with jitter (poll interval vs
-#     latency vs idle DB load: pick a number and justify). Handle SIGTERM: finish the batch, exit.
+Message shape is ADR 0001 decision 6: thin, ``{"inbox_id", "provider", "event_id"}``. The worker
+re-reads ``webhook_inbox.raw_body`` inside its own transaction.
+"""
+
+import asyncio
+import contextlib
+import json
+import logging
+import random
+import signal
+from dataclasses import dataclass
+from typing import Any
+
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from webhook_processor.config import Settings, load_settings
+from webhook_processor.db import create_pool, transaction
+from webhook_processor.queues import ensure_queues, make_sqs_client
+
+log = logging.getLogger(__name__)
+
+SQS_BATCH_LIMIT = 10  # send_message_batch rejects more than 10 entries
+
+
+@dataclass(frozen=True)
+class OutboxRow:
+    outbox_id: int
+    inbox_id: int
+    provider: str
+    event_id: str
+
+
+def encode_message(row: OutboxRow) -> str:
+    return json.dumps(
+        {"inbox_id": row.inbox_id, "provider": row.provider, "event_id": row.event_id},
+        separators=(",", ":"),
+    )
+
+
+async def claim_batch(conn: AsyncConnection, n: int) -> list[OutboxRow]:
+    """Lock up to ``n`` unpublished rows for this transaction. Rows locked by another relay are
+    skipped, so relays never block each other or claim the same row; the cost is that ids are
+    no longer claimed strictly in order. Nothing needs the order: each ledger effect is
+    independent and keyed by (provider, event_id)."""
+    cur = await conn.execute(
+        "SELECT o.id, o.inbox_id, i.provider, i.event_id "
+        "FROM outbox o JOIN webhook_inbox i ON i.id = o.inbox_id "
+        "WHERE o.published_at IS NULL "
+        "ORDER BY o.id LIMIT %s "
+        "FOR UPDATE OF o SKIP LOCKED",
+        (n,),
+    )
+    return [OutboxRow(*r) for r in await cur.fetchall()]
+
+
+def publish_batch(sqs: Any, queue_url: str, rows: list[OutboxRow]) -> list[int]:
+    """Send ``rows`` in one send_message_batch call; return the outbox ids SQS accepted.
+
+    The call returns HTTP 200 even when some entries fail, so only ids listed under
+    "Successful" count. A call-level error (network, throttling) propagates and nothing is
+    marked published.
+    """
+    if len(rows) > SQS_BATCH_LIMIT:
+        raise ValueError(f"at most {SQS_BATCH_LIMIT} rows per batch, got {len(rows)}")
+    if not rows:
+        return []
+    resp = sqs.send_message_batch(
+        QueueUrl=queue_url,
+        Entries=[{"Id": str(r.outbox_id), "MessageBody": encode_message(r)} for r in rows],
+    )
+    for failed in resp.get("Failed", []):
+        log.warning("sqs rejected outbox row %s: %s", failed["Id"], failed.get("Code"))
+    return [int(entry["Id"]) for entry in resp.get("Successful", [])]
+
+
+async def mark_published(conn: AsyncConnection, outbox_ids: list[int]) -> None:
+    await conn.execute(
+        "UPDATE outbox SET published_at = now() WHERE id = ANY(%s)",
+        (outbox_ids,),
+    )
+
+
+async def run_once(pool: AsyncConnectionPool, sqs: Any, queue_url: str, settings: Settings) -> int:
+    """Claim, publish and mark one batch in one transaction; return how many rows were marked.
+
+    The row locks are held across the SQS call. If the process dies after SQS accepted the
+    messages and before COMMIT, the rows are unpublished again and are sent a second time: the
+    worker's ledger UNIQUE (provider, event_id) absorbs it. Publish and commit cannot be one
+    atomic step across two systems; exactly-once would need a transactional outbox consumer or
+    a deduplicating FIFO queue, and the ledger constraint is needed either way.
+    """
+    async with transaction(pool) as conn:
+        rows = await claim_batch(conn, settings.relay_batch_size)
+        if not rows:
+            return 0
+        published = await asyncio.to_thread(publish_batch, sqs, queue_url, rows)
+        if published:
+            await mark_published(conn, published)
+        return len(published)
+
+
+def jittered(interval: float) -> float:
+    return interval * random.uniform(0.5, 1.5)
+
+
+async def run_forever(
+    pool: AsyncConnectionPool,
+    sqs: Any,
+    queue_url: str,
+    settings: Settings,
+    stop: asyncio.Event,
+) -> None:
+    """Loop until ``stop`` is set. A batch in progress always finishes; ``stop`` is read between
+    batches only. Sleeps (jittered, so replicas do not poll in step) when a pass publishes
+    nothing or fails; a pass that publishes rows loops again at once."""
+    while not stop.is_set():
+        try:
+            published = await run_once(pool, sqs, queue_url, settings)
+        except Exception:
+            log.exception("relay pass failed; rolled back, will retry")
+            published = 0
+        if published == 0:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(
+                    stop.wait(), timeout=jittered(settings.relay_poll_interval_seconds)
+                )
+
+
+async def main() -> None:
+    settings = load_settings()
+    sqs = make_sqs_client(settings)
+    queue_url = await asyncio.to_thread(ensure_queues, sqs, settings)
+    pool = await create_pool(settings)
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop.set)
+    try:
+        await run_forever(pool, sqs, queue_url, settings, stop)
+    finally:
+        await pool.close()
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    asyncio.run(main())
