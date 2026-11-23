@@ -1,6 +1,6 @@
 # 0002. The inbox is not partitioned
 
-Status: proposed (2026-11-22), for the maintainer to confirm or change
+Status: accepted (2026-11-22), confirmed by the maintainer
 
 ## Context
 
@@ -17,7 +17,7 @@ b. Hash-partition by `(provider, event_id)`. Dedupe stays global; dropping a tim
 c. A small unpartitioned key table (`provider`, `event_id`, `created_at`, TTL delete) plus a
    time-partitioned inbox without UNIQUE. More moving parts, and two tables must agree.
 
-## Decision (proposed)
+## Decision
 
 Option a. It keeps the idempotency guarantee in one constraint and one table. Retention must
 not delete rows younger than the longest period in which a provider may redeliver an event,

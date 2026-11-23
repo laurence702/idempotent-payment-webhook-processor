@@ -11,7 +11,7 @@ the throughput ceiling. The project teaches Postgres internals, so SQL stays exp
 
 Python 3.12+, FastAPI, raw SQL (no ORM), Postgres 16, SQS via LocalStack.
 
-- **Decision 1, Postgres driver (S3, 2026-11-22, agent's pick, open to overrule):** `psycopg` 3
+- **Decision 1, Postgres driver (S3, 2026-11-22, agent's pick, confirmed by the maintainer 2026-11-22):** `psycopg` 3
   with `psycopg_pool`. Reasons: built-in async pool; standard `%s` parameters with no
   prepared-statement state to manage, so it works behind PgBouncer in transaction mode; one
   library for the async app and the sync migration runner. Given up: `asyncpg`'s faster binary
