@@ -17,8 +17,6 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-    volumes:
-      - ./migrations:/docker-entrypoint-initdb.d:ro   # TODO(you): fine for dev; decide if `make migrate` should own this instead
 
   localstack:
     image: localstack/localstack:3.8.1

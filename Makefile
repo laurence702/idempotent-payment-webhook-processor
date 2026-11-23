@@ -26,7 +26,7 @@ down:  ## Stop everything
 	docker compose --env-file .env down
 
 migrate:  ## Apply migrations/*.sql in order
-	@echo "TODO(S3): apply migrations (psql loop or tiny runner)"; exit 1
+	PYTHONPATH=src uv run python -m webhook_processor.migrate
 
 test-fast:  ## Unit tests only (no docker, no network)
 	uv run pytest
