@@ -1,6 +1,6 @@
 # 0001. Stack and the three early decisions
 
-Status: decisions 1, 3, 4 and 5 settled (2026-11-22); decision 6 proposed (2026-11-23);
+Status: decisions 1, 3, 4 and 5 settled (2026-11-22); decision 6 settled (2026-11-23);
 decision 2 open until S9 measurement
 
 ## Context
@@ -35,14 +35,17 @@ Python 3.12+, FastAPI, raw SQL (no ORM), Postgres 16, SQS via LocalStack.
   512 characters, known reasons) are the backstop. Quarantine commits before the 4xx is sent but
   not together with any inbox row. `ledger_entries.amount_minor` is signed, non-zero and capped
   at 10**10 (the same cap as `schemas.py`), enforced by CHECK constraints.
-- **Decision 6, thin SQS message (S5, 2026-11-23, proposed):** the relay sends
+- **Decision 6, thin SQS message (S5, 2026-11-23, settled by maintainer):** the relay sends
   `{"inbox_id", "provider", "event_id"}`; the worker reads `webhook_inbox.raw_body` in the
   transaction where it writes the ledger row. Fat (body in the message) would skip that read, but
   `MAX_BODY_BYTES` may be raised to 1 MiB while an SQS message caps at 256 KB, the payload would
   be copied into the queue and the DLQ, and the worker needs a database round trip for the
   ledger and inbox status anyway. Cost of thin: an inbox row pruned before its message is
   consumed makes the message unprocessable, so inbox retention must exceed queue retention.
-  The encoding is one function (`relay.encode_message`).
+  The encoding is one function (`relay.encode_message`). Rules that follow: the worker takes
+  `provider` and `event_id` from the inbox row, never from the message; inbox retention must
+  exceed queue plus DLQ retention (SQS maximum 14 days) and pruning skips rows still `received`.
+  Revisit only if a consumer appears that cannot reach the database.
 
 ## What is deliberately excluded
 
