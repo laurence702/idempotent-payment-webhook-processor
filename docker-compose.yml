@@ -25,7 +25,8 @@ services:
     ports: ["4566:4566"]
     mem_limit: 1g
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:4566/_localstack/health | grep -q '\"sqs\": \"running\"'"]
+      # LocalStack reports a service as "available" until first use, then "running".
+      test: ["CMD-SHELL", "curl -sf http://localhost:4566/_localstack/health | grep -Eq '\"sqs\": \"(available|running)\"'"]
       interval: 5s
       timeout: 3s
       retries: 10
