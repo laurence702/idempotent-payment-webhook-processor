@@ -23,9 +23,9 @@ async def _configure(conn: AsyncConnection) -> None:
 
 
 async def create_pool(settings: Settings) -> AsyncConnectionPool:
-    """Open the pool. Sizing is a budget: (API processes x db_pool_max) plus the relay and the
-    worker must fit in postgres_max_connections minus CONNECTION_HEADROOM (config.py checks one
-    process; the multiplication by process count is ADR 0001, decision 2)."""
+    """Open the pool. (API processes x db_pool_max) plus the relay and the worker must fit in
+    postgres_max_connections minus CONNECTION_HEADROOM; config.py checks one process, and ADR 0001
+    decision 2 covers the multiplication."""
     pool = AsyncConnectionPool(
         settings.database_url,
         min_size=settings.db_pool_min,
@@ -40,13 +40,10 @@ async def create_pool(settings: Settings) -> AsyncConnectionPool:
 
 @asynccontextmanager
 async def transaction(pool: AsyncConnectionPool) -> AsyncIterator[AsyncConnection]:
-    """Yield a connection inside ONE transaction: commit on clean exit, roll back on any error.
+    """Yield a connection inside one transaction: commit on clean exit, roll back on any error.
 
-    If the pool has no free connection within ``db_acquire_timeout_seconds`` this raises
-    ``PoolTimeout``. The receiver should turn that into 503 with Retry-After: failing fast lets
-    the provider retry later, where queueing requests would hold them until the provider's own
-    timeout fires. A connection that comes back to the pool mid-transaction is rolled back by
-    the pool, so one request's half-finished work is never visible to the next.
+    Raises ``PoolTimeout`` if no connection frees up within ``db_acquire_timeout_seconds``; the
+    receiver answers that with 503 and Retry-After rather than queueing the request.
     """
     async with pool.connection() as conn, conn.transaction():
         yield conn

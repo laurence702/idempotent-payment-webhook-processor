@@ -83,11 +83,8 @@ def verify_signature(
     for secret in secrets:
         expected = hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest().encode("ascii")
         for candidate in candidates:
-            # compare_digest, not ==. `==` on bytes stops at the first differing byte, so
-            # the time it takes grows with the length of the correct prefix; an attacker who
-            # can time responses recovers a valid signature one byte at a time. We also keep
-            # looping after a match (no early return), so the time does not reveal which
-            # secret or which v1 position was right.
+            # Constant-time compare, and no early return: timing must not reveal how much of a
+            # signature matched, or which secret or v1 position did.
             matched |= hmac.compare_digest(expected, candidate)
     if not matched:
         raise SignatureMismatch("no signature matches")
