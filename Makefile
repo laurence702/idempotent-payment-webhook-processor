@@ -7,13 +7,18 @@ help:  ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
 	  | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
 
-bootstrap:  ## Create .env (with a generated signing secret) and install deps
+bootstrap:  ## Create .env (generated signing secret and database password) and install deps
 	@if [ ! -f .env ]; then cp .env.example .env; echo "created .env"; fi
 	@if grep -q '<generated-by-make-bootstrap>' .env; then \
 	  s=$$(python3 -c 'import secrets; print(secrets.token_hex(32))'); \
 	  if sed --version >/dev/null 2>&1; then sed -i "s|<generated-by-make-bootstrap>|$$s|" .env; \
 	  else sed -i '' "s|<generated-by-make-bootstrap>|$$s|" .env; fi; \
 	  echo "generated WEBHOOK_SECRETS"; fi
+	@if grep -q '<local-dev-password>' .env; then \
+	  pw=$$(python3 -c 'import secrets; print(secrets.token_hex(16))'); \
+	  if sed --version >/dev/null 2>&1; then sed -i "s|<local-dev-password>|$$pw|g" .env; \
+	  else sed -i '' "s|<local-dev-password>|$$pw|g" .env; fi; \
+	  echo "generated POSTGRES_PASSWORD (also used in DATABASE_URL)"; fi
 	uv sync --frozen
 
 preflight:  ## Check tools, ports and docker before anything runs
