@@ -25,9 +25,14 @@ Work in progress. Built and tested:
   quarantined.
 - The HTTP receiver: `POST /webhooks/stripe`, `/healthz`, `/readyz`. It acknowledges only after
   the inbox and outbox rows have committed.
+- The outbox relay: claims unpublished rows with `FOR UPDATE SKIP LOCKED`, publishes a thin message
+  to SQS in batches, and marks a row published only for entries SQS accepted.
+- The worker: reads the inbox row named by the message, writes one ledger row and marks the inbox row
+  processed in one transaction, and deletes the SQS message only after that commit. A message that
+  can never succeed is recorded in quarantine; one that keeps failing ends in the dead-letter queue.
 
-Not built yet: the SQS relay, the worker and ledger application, metrics, Terraform, load and
-chaos tests, and `make verify` (the end-to-end done-check).
+Not built yet: metrics, Terraform, load and chaos tests, and `make verify` (the end-to-end
+done-check).
 
 ## The question it answers
 
@@ -56,8 +61,6 @@ flowchart LR
     end
 ```
 
-Stages 3 and 4 are designed but not implemented yet.
-
 ## Benchmarks
 
 None yet. Numbers appear in [docs/benchmarks.md](docs/benchmarks.md) only after recorded runs.
@@ -81,7 +84,7 @@ set -a; . ./.env; set +a; uv run python scripts/send_webhook.py evt_1 1250
 
 ## Known limitations
 
-- Slices after the receiver are not implemented (see Status).
+- Slices after the worker are not implemented (see Status). No benchmark has been run.
 - `pyproject.toml` uses version ranges; `uv.lock` pins the exact resolved versions.
 - Real Lambda concurrency limits cannot be measured on LocalStack; any such note is analysis, not measurement.
 
