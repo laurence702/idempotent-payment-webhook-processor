@@ -52,7 +52,7 @@ lint:  ## ruff check and format check
 hygiene:  ## Publish-safety scan: no private or secret-shaped content tracked
 	@./scripts/hygiene.sh
 
-verify:  ## Done-check: must exit 0 only on a real end-to-end pass (S10)
+verify:  ## Done-check: exits 0 only on a real end-to-end pass (writes verify-report/summary.md)
 	@./scripts/verify.sh
 
 clean:  ## Remove caches (never touches docs/ or .env)
