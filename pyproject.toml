@@ -11,6 +11,7 @@ license = { text = "MIT" }
 dependencies = [
     "boto3>=1.44.9",
     "fastapi>=0.165.0",
+    "prometheus-client>=0.26.0",
     "psycopg-pool>=3.3.3",
     "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",

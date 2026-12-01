@@ -4,7 +4,7 @@ Bad configuration fails at startup with a message that never echoes a secret val
 """
 
 from functools import lru_cache
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -55,6 +55,15 @@ class Settings(BaseSettings):
     # min(cap, base * 2**(receives - 1)) seconds.
     worker_backoff_base_seconds: int = Field(2, ge=1, le=60)
     worker_backoff_cap_seconds: int = Field(60, ge=1, le=900)
+
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    # Relay and worker metrics servers; 0 disables one. Loopback by default: the endpoint has no
+    # auth, so binding wider (e.g. 0.0.0.0 in a container) is a deliberate deployment choice.
+    metrics_host: str = "127.0.0.1"
+    relay_metrics_port: int = Field(9101, ge=0, le=65535)
+    worker_metrics_port: int = Field(9102, ge=0, le=65535)
+    # One get_queue_attributes call per interval refreshes webhook_dlq_depth.
+    worker_dlq_check_seconds: float = Field(30.0, gt=0, le=3600)
 
     @field_validator("webhook_secrets", mode="before")
     @classmethod
