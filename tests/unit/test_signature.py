@@ -1,4 +1,4 @@
-"""S2: signature verification. The signer here is independent of production code."""
+"""Signature verification. The signer here is independent of production code."""
 
 import hashlib
 import hmac

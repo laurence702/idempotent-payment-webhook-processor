@@ -1,4 +1,4 @@
-"""S5: outbox relay. Moves outbox rows from Postgres to SQS, at-least-once.
+"""Outbox relay. Moves outbox rows from Postgres to SQS, at-least-once.
 
 Message shape is ADR 0001 decision 6: thin, ``{"inbox_id", "provider", "event_id"}``. The worker
 re-reads ``webhook_inbox.raw_body`` inside its own transaction.

@@ -1,4 +1,4 @@
-"""S2: HMAC-SHA256 webhook signature verification with replay protection.
+"""HMAC-SHA256 webhook signature verification with replay protection.
 
 Scheme, checked against https://docs.stripe.com/webhooks (2026-11-22):
     Stripe-Signature: t=<unix_seconds>,v1=<hex>[,v1=<hex>...]

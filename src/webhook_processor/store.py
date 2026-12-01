@@ -1,4 +1,4 @@
-"""S3: the receiver-side idempotency store. The heart of the project."""
+"""Receiver-side idempotency store: claim an event once, quarantine what is refused."""
 
 import hashlib
 import re

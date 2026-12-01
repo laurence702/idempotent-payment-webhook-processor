@@ -1,4 +1,4 @@
-"""S6: SQS consumer. Applies each event's ledger effect once.
+"""SQS consumer. Applies each event's ledger effect once.
 
 The message is thin (ADR 0001, decision 6): the worker reads the inbox row by id and takes
 provider and event_id from it, never from the message. A message is deleted only after the

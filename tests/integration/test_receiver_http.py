@@ -1,4 +1,4 @@
-"""S4: drive the app with httpx.AsyncClient + ASGITransport, dependencies overridden.
+"""Drive the app with httpx.AsyncClient + ASGITransport, dependencies overridden.
 
 Real Postgres (``make up``); the pool and settings are injected, the clock is pinned.
 """
