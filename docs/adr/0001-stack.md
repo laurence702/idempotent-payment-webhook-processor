@@ -74,6 +74,21 @@ Python 3.12+, FastAPI, raw SQL (no ORM), Postgres 16, SQS via LocalStack.
   cannot be logged by accident. Not covered: several uvicorn workers in one container (each has
   its own registry; needs `prometheus_client` multi-process mode, tied to open decision 2) and
   request latency histograms (S9 measures latency with the load tools).
+- **Decision 10, queue infrastructure (S8, 2026-12-01, proposed):** `infra/terraform` declares
+  the DLQ (14-day retention, the SQS maximum) and the main queue with a redrive policy, with the
+  AWS provider pinned to 6.74.0. SQS keeps a message's original enqueue time when it moves to the
+  DLQ, so a DLQ with the source queue's 4-day retention would expire redriven messages early;
+  `ensure_queues` now sets the same retention. The endpoint variable must point at LocalStack on
+  this machine, so a plan against real AWS fails validation; deploying for real is a deliberate
+  edit to that check. `make tf-check` applies the module to LocalStack, compares every queue
+  attribute with the queues `ensure_queues` builds, runs `ensure_queues` on the Terraform queues,
+  and requires an empty follow-up plan. That check found that LocalStack compares a redrive
+  policy as a string: `json.dumps` with spaces made `create_queue` reject a Terraform-built
+  queue, so `ensure_queues` now writes the compact form `jsonencode` writes. Real SQS was not
+  tested. Open for the maintainer: `ensure_queues` only creates; on queues whose attributes
+  changed it fails at start instead of converging. Proposed: keep it for local runs, and in a
+  Terraform-managed deployment have the relay and worker look queues up by name and never call
+  `create_queue`, so the processes need no permission to change infrastructure.
 
 ## What is deliberately excluded
 

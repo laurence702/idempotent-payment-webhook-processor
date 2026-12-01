@@ -9,7 +9,7 @@ outbox, SQS relay with a dead-letter queue, and a worker that applies each event
 Delivery from the provider is at-least-once; the design makes the ledger effect once per event.
 
 It is not a payments product. It uses synthetic events, integrates no real provider, and is not
-deployed to AWS (Terraform will be validated against LocalStack only).
+deployed to AWS (the Terraform is applied to LocalStack only, and refuses any other endpoint).
 
 ## Status
 
@@ -34,9 +34,11 @@ Work in progress. Built and tested:
   rejects, worker results (processed, duplicate, poison, retried), refused deletes, and a DLQ depth
   gauge. The receiver serves `/metrics`; the relay and worker serve it on ports 9101 and 9102
   (loopback by default). Logs are one JSON object per line with the event id, never the body.
+- Terraform for the queue, the dead-letter queue (14-day retention) and the redrive policy, in
+  `infra/terraform`. `make tf-check` applies it to LocalStack, checks every queue attribute matches
+  what the app itself creates, checks a second plan is empty, then destroys it.
 
-Not built yet: Terraform, load and chaos tests, and `make verify` (the end-to-end
-done-check).
+Not built yet: load and chaos tests, and `make verify` (the end-to-end done-check).
 
 ## The question it answers
 
@@ -86,9 +88,15 @@ In a second terminal, send a signed synthetic event (run it twice to see `duplic
 set -a; . ./.env; set +a; uv run python scripts/send_webhook.py evt_1 1250
 ```
 
+With Terraform installed, `make tf-check` runs the Terraform against LocalStack (about 2.5 minutes).
+
 ## Known limitations
 
-- Slices after observability are not implemented (see Status). No benchmark has been run.
+- Load tests, chaos tests and `make verify` are not implemented (see Status). No benchmark has been run.
+- The Terraform has never been applied to real AWS; only LocalStack's SQS was tested.
+- The app's own queue setup only creates queues. If queue attributes change, existing queues must
+  be recreated (locally: `make down && make up`, which also resets the local database), or the
+  relay and worker fail at start.
 - `/metrics` has no authentication; expose it on a private network only.
 - Metrics live in each process. Running the receiver with several uvicorn workers would give each
   worker its own counters, and a scrape would see only one; multi-process aggregation is not set up.
