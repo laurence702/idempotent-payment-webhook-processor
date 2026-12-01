@@ -1,7 +1,7 @@
 # 0001. Stack and the three early decisions
 
-Status: decisions 1, 3, 4 and 5 settled (2026-11-22); decision 6 settled (2026-11-23); decisions 7 and 8 settled (2026-12-01); decision 9 settled (2026-12-01);
-decision 2 open until S9 measurement
+Status: decisions 1, 3, 4 and 5 settled (2026-11-22); decision 6 settled (2026-11-23); decisions 7, 8, 9 and 10 settled (2026-12-01);
+decision 2 measured in S9 (2026-12-01), proposed 1 worker default
 
 ## Context
 
@@ -19,8 +19,13 @@ Python 3.12+, FastAPI, raw SQL (no ORM), Postgres 16, SQS via LocalStack.
   protocol. Not measured here: S9 may show the driver is a bottleneck, and the store is the only
   module that would change. Every connection is set to READ COMMITTED because `claim_event`
   depends on per-statement snapshots.
-- **Decision 2, uvicorn workers:** TODO(after S9 measurement). One process or several; pool
-  size multiplies per process. Write the pool arithmetic against `max_connections`.
+- **Decision 2, uvicorn workers (S9, 2026-12-01, proposed):** Keep 1 uvicorn worker by default
+  (multi-process `/metrics` aggregation is not set up, per decision 9). S9 measured 1 worker
+  handling 24,342 unique events up to 900 RPS with 0% errors and p95 88.59 ms (156 dropped
+  iterations at the 1,200 RPS stage; sequential worker drained in 34.88 s). Pool arithmetic:
+  `(api_workers * db_pool_max) + relay_pool_max + worker_pool_max <= postgres_max_connections - 10`.
+  With `db_pool_max=20` and `postgres_max_connections=100`, 1 API worker uses at most 60
+  connections (20 + 20 + 20) and 2 workers use 80, leaving headroom of 10.
 - **Decision 3, inbox partitioning:** accepted in [0002](0002-inbox-partitioning.md): do not
   partition. A UNIQUE constraint on a partitioned table must include the partition key.
 - **Decision 4, signature verification (S2, 2026-11-22):** Stripe scheme (`t=`, repeated `v1=`,
