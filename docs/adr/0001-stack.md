@@ -1,6 +1,6 @@
 # 0001. Stack and the three early decisions
 
-Status: decisions 1, 3, 4 and 5 settled (2026-11-22); decision 6 settled (2026-11-23); decisions 7 and 8 proposed (2026-11-23);
+Status: decisions 1, 3, 4 and 5 settled (2026-11-22); decision 6 settled (2026-11-23); decisions 7 and 8 settled (2026-12-01);
 decision 2 open until S9 measurement
 
 ## Context
@@ -46,11 +46,11 @@ Python 3.12+, FastAPI, raw SQL (no ORM), Postgres 16, SQS via LocalStack.
   `provider` and `event_id` from the inbox row, never from the message; inbox retention must
   exceed queue plus DLQ retention (SQS maximum 14 days) and pruning skips rows still `received`.
   Revisit only if a consumer appears that cannot reach the database.
-- **Decision 7, receiver on InvariantViolation (S6, 2026-11-23, proposed):** answer 500 with a
+- **Decision 7, receiver on InvariantViolation (S6, 2026-11-23, settled 2026-12-01):** answer 500 with a
   generic body and log the exception, nothing recorded. Not 503: that status means "busy, retry
   soon" and would hide a bug or a wrong isolation level inside capacity alerts. The provider
   retries either way, and the retry is safe because the claim is idempotent.
-- **Decision 8, worker failure paths (S6, 2026-11-23, proposed):** one transaction per message:
+- **Decision 8, worker failure paths (S6, 2026-11-23, settled 2026-12-01):** one transaction per message:
   lock the inbox row `FOR UPDATE`, parse, `INSERT ... ON CONFLICT DO NOTHING` into the ledger,
   mark the row `processed`. The lock only makes a concurrent redelivery wait and report
   `duplicate`; the ledger UNIQUE constraint is what prevents a second row. A message that can
