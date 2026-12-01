@@ -1,0 +1,24 @@
+name: e2e
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: make bootstrap
+      - run: make preflight
+      - run: make up
+      - run: make migrate
+      - run: make test
+      - if: always()
+        run: make down
