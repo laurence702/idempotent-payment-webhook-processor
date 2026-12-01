@@ -30,8 +30,12 @@ Work in progress. Built and tested:
 - The worker: reads the inbox row named by the message, writes one ledger row and marks the inbox row
   processed in one transaction, and deletes the SQS message only after that commit. A message that
   can never succeed is recorded in quarantine; one that keeps failing ends in the dead-letter queue.
+- Metrics and logs: Prometheus counters for every receiver answer (by outcome), relay publishes and
+  rejects, worker results (processed, duplicate, poison, retried), refused deletes, and a DLQ depth
+  gauge. The receiver serves `/metrics`; the relay and worker serve it on ports 9101 and 9102
+  (loopback by default). Logs are one JSON object per line with the event id, never the body.
 
-Not built yet: metrics, Terraform, load and chaos tests, and `make verify` (the end-to-end
+Not built yet: Terraform, load and chaos tests, and `make verify` (the end-to-end
 done-check).
 
 ## The question it answers
@@ -84,7 +88,11 @@ set -a; . ./.env; set +a; uv run python scripts/send_webhook.py evt_1 1250
 
 ## Known limitations
 
-- Slices after the worker are not implemented (see Status). No benchmark has been run.
+- Slices after observability are not implemented (see Status). No benchmark has been run.
+- `/metrics` has no authentication; expose it on a private network only.
+- Metrics live in each process. Running the receiver with several uvicorn workers would give each
+  worker its own counters, and a scrape would see only one; multi-process aggregation is not set up.
+- The DLQ depth gauge is SQS's approximate count, refreshed every `WORKER_DLQ_CHECK_SECONDS`.
 - `pyproject.toml` uses version ranges; `uv.lock` pins the exact resolved versions.
 - Real Lambda concurrency limits cannot be measured on LocalStack; any such note is analysis, not measurement.
 
