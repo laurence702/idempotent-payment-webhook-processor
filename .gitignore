@@ -2,13 +2,34 @@
 .env
 .env.*
 !.env.example
+.envrc
 *.pem
 *.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+.aws/
+profiles.yml
+.databrickscfg
+.databricks/
+.user.yml
+
+# Terraform state, plans, variables and local overrides (.terraform.lock.hcl stays tracked)
 *.tfstate
 *.tfstate.*
 .terraform/
 *.tfvars
+*.tfvars.json
 !*.tfvars.example
+*.tfplan
+tfplan
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
 
 # Private material (never tracked or pushed)
 *CENTRAL_MEMORY*.md
@@ -18,6 +39,7 @@ AGENTS.local.md
 CLAUDE.local.md
 docs/assets/*prompt*
 docs/social/
+docs/postman/
 scratch/
 *.session.json
 .claude/settings.local.json
@@ -35,5 +57,13 @@ htmlcov/
 dist/
 *.egg-info/
 *.log
+.mypy_cache/
+coverage.xml
 graphify-out/
+.ua/
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
 .DS_Store
