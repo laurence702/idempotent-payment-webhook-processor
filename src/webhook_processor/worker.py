@@ -11,14 +11,17 @@ import json
 import logging
 import random
 import signal
+import time
 from enum import StrEnum
 from typing import Any
 
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from webhook_processor import metrics
 from webhook_processor.config import Settings, load_settings
 from webhook_processor.db import create_pool, transaction
+from webhook_processor.logs import configure_logging
 from webhook_processor.queues import ensure_queues, make_sqs_client
 from webhook_processor.schemas import MalformedEvent, UnsupportedEventType, parse_event
 from webhook_processor.store import quarantine
@@ -130,7 +133,8 @@ def delete_batch(sqs: Any, queue_url: str, messages: list[dict]) -> list[str]:
     )
     failed = [f["Id"] for f in resp.get("Failed", [])]
     for f in resp.get("Failed", []):
-        log.warning("sqs refused delete of %s: %s", f["Id"], f.get("Code"))
+        metrics.worker_delete_refused.inc()
+        log.warning("sqs refused delete", extra={"message_id": f["Id"], "code": f.get("Code")})
     return failed
 
 
@@ -154,10 +158,12 @@ async def run_once(pool: AsyncConnectionPool, sqs: Any, queue_url: str, settings
         try:
             result = await process_one(pool, message)
         except Exception:
-            log.exception(
-                "message %s failed; rolled back, will be redelivered", message["MessageId"]
-            )
             count = int(message.get("Attributes", {}).get("ApproximateReceiveCount", "1"))
+            metrics.worker_messages.labels("retried").inc()
+            log.exception(
+                "message failed; rolled back, will be redelivered",
+                extra={"message_id": message["MessageId"], "count": count},
+            )
             with contextlib.suppress(Exception):
                 await asyncio.to_thread(
                     sqs.change_message_visibility,
@@ -166,11 +172,26 @@ async def run_once(pool: AsyncConnectionPool, sqs: Any, queue_url: str, settings
                     VisibilityTimeout=backoff_seconds(count, settings),
                 )
             continue
+        metrics.worker_messages.labels(result.value).inc()
         if result is HandleResult.POISON:
-            log.warning("message %s quarantined as poison", message["MessageId"])
+            log.warning(
+                "message quarantined as poison",
+                extra={"message_id": message["MessageId"], "outcome": result.value},
+            )
         done.append(message)
     failed = await asyncio.to_thread(delete_batch, sqs, queue_url, done)
     return len(done) - len(failed)
+
+
+def refresh_dlq_depth(sqs: Any, dlq_url: str) -> int:
+    """Set webhook_dlq_depth from one get_queue_attributes call; return the depth."""
+    attrs = sqs.get_queue_attributes(
+        QueueUrl=dlq_url, AttributeNames=["ApproximateNumberOfMessages"]
+    )["Attributes"]
+    depth = int(attrs["ApproximateNumberOfMessages"])
+    metrics.dlq_depth.set(depth)
+    metrics.dlq_depth_checked.set(time.time())
+    return depth
 
 
 async def run_worker(
@@ -179,10 +200,19 @@ async def run_worker(
     queue_url: str,
     settings: Settings,
     stop: asyncio.Event,
+    dlq_url: str | None = None,
 ) -> None:
     """Loop until ``stop`` is set. ``stop`` is read between batches, so a batch in progress
-    finishes and the longest wait on SIGTERM is one long poll."""
+    finishes and the longest wait on SIGTERM is one long poll. With ``dlq_url``, the DLQ depth
+    gauge is refreshed at most every ``worker_dlq_check_seconds``, between batches."""
+    next_dlq_check = 0.0
     while not stop.is_set():
+        if dlq_url is not None and time.monotonic() >= next_dlq_check:
+            next_dlq_check = time.monotonic() + settings.worker_dlq_check_seconds
+            try:
+                await asyncio.to_thread(refresh_dlq_depth, sqs, dlq_url)
+            except Exception:
+                log.warning("dlq depth check failed", exc_info=True)
         try:
             await run_once(pool, sqs, queue_url, settings)
         except Exception:
@@ -193,19 +223,21 @@ async def run_worker(
 
 async def main() -> None:
     settings = load_settings()
+    configure_logging(settings.log_level)
+    metrics.serve(settings.metrics_host, settings.worker_metrics_port)
     sqs = make_sqs_client(settings)
     queue_url = await asyncio.to_thread(ensure_queues, sqs, settings)
+    dlq_url = (await asyncio.to_thread(sqs.get_queue_url, QueueName=settings.dlq_name))["QueueUrl"]
     pool = await create_pool(settings)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
     try:
-        await run_worker(pool, sqs, queue_url, settings, stop)
+        await run_worker(pool, sqs, queue_url, settings, stop, dlq_url)
     finally:
         await pool.close()
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
     asyncio.run(main())

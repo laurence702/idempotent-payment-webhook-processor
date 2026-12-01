@@ -215,3 +215,43 @@ async def test_run_forever_survives_a_failing_pass_and_recovers(pool, sqs, queue
     await asyncio.wait_for(task, timeout=5)
     assert await unpublished(pool) == 0
     assert calls["n"] >= 2
+
+
+async def test_counters_count_committed_publishes_rejects_and_failed_passes(
+    pool, sqs, queue_url, sqs_settings, monkeypatch, metric_snapshot
+):
+    await seed(pool, 4)
+    snap = metric_snapshot()
+    assert await relay.run_once(pool, SubsetSqs(sqs, accept=3), queue_url, sqs_settings) == 3
+    assert snap.changed() == {"webhook_relay_published_total": 3, "webhook_relay_rejected_total": 1}
+
+    async def failing_mark(conn, ids):
+        raise ConnectionError("database went away")
+
+    snap = metric_snapshot()
+    with monkeypatch.context() as m:
+        m.setattr(relay, "mark_published", failing_mark)
+        with pytest.raises(ConnectionError):
+            await relay.run_once(pool, sqs, queue_url, sqs_settings)
+    # SQS accepted the row but the commit failed: it is republished later, so not counted now.
+    assert snap.changed() == {}
+
+    stop = asyncio.Event()
+    calls = {"n": 0}
+    real = relay.run_once
+
+    async def fail_then_stop(*args):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ConnectionError("down")
+        published = await real(*args)
+        stop.set()
+        return published
+
+    snap = metric_snapshot()
+    monkeypatch.setattr(relay, "run_once", fail_then_stop)
+    await asyncio.wait_for(relay.run_forever(pool, sqs, queue_url, sqs_settings, stop), 10)
+    assert snap.changed() == {
+        "webhook_relay_pass_failures_total": 1,
+        "webhook_relay_published_total": 1,
+    }

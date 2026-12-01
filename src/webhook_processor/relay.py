@@ -16,8 +16,10 @@ from typing import Any
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from webhook_processor import metrics
 from webhook_processor.config import Settings, load_settings
 from webhook_processor.db import create_pool, transaction
+from webhook_processor.logs import configure_logging
 from webhook_processor.queues import ensure_queues, make_sqs_client
 
 log = logging.getLogger(__name__)
@@ -72,7 +74,11 @@ def publish_batch(sqs: Any, queue_url: str, rows: list[OutboxRow]) -> list[int]:
         Entries=[{"Id": str(r.outbox_id), "MessageBody": encode_message(r)} for r in rows],
     )
     for failed in resp.get("Failed", []):
-        log.warning("sqs rejected outbox row %s: %s", failed["Id"], failed.get("Code"))
+        metrics.relay_rejected.inc()
+        log.warning(
+            "sqs rejected outbox row",
+            extra={"outbox_id": int(failed["Id"]), "code": failed.get("Code")},
+        )
     return [int(entry["Id"]) for entry in resp.get("Successful", [])]
 
 
@@ -99,7 +105,9 @@ async def run_once(pool: AsyncConnectionPool, sqs: Any, queue_url: str, settings
         published = await asyncio.to_thread(publish_batch, sqs, queue_url, rows)
         if published:
             await mark_published(conn, published)
-        return len(published)
+    # Counted after COMMIT: a rolled-back pass republishes the same rows and must not count twice.
+    metrics.relay_published.inc(len(published))
+    return len(published)
 
 
 def jittered(interval: float) -> float:
@@ -120,6 +128,7 @@ async def run_forever(
         try:
             published = await run_once(pool, sqs, queue_url, settings)
         except Exception:
+            metrics.relay_pass_failures.inc()
             log.exception("relay pass failed; rolled back, will retry")
             published = 0
         if published == 0:
@@ -131,6 +140,8 @@ async def run_forever(
 
 async def main() -> None:
     settings = load_settings()
+    configure_logging(settings.log_level)
+    metrics.serve(settings.metrics_host, settings.relay_metrics_port)
     sqs = make_sqs_client(settings)
     queue_url = await asyncio.to_thread(ensure_queues, sqs, settings)
     pool = await create_pool(settings)
@@ -145,5 +156,4 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
     asyncio.run(main())

@@ -195,3 +195,65 @@ async def test_worker_stops_between_batches_when_asked(pool, sqs, queue_url, sqs
     await asyncio.sleep(0.3)
     stop.set()
     await asyncio.wait_for(task, 5)
+
+
+async def test_counters_split_processed_duplicate_poison_and_retried(
+    pool, sqs, queue_url, sqs_settings, monkeypatch, metric_snapshot
+):
+    inbox_id = await store(pool, PAID)
+    snap = metric_snapshot()
+    sqs.send_message(QueueUrl=queue_url, MessageBody=msg(inbox_id))
+    sqs.send_message(QueueUrl=queue_url, MessageBody="not json")
+    deleted = 0
+    for _ in range(5):
+        deleted += await worker.run_once(pool, sqs, queue_url, sqs_settings)
+        if deleted == 2:
+            break
+    assert snap.changed() == {
+        "webhook_worker_messages_total{result=processed}": 1,
+        "webhook_worker_messages_total{result=poison}": 1,
+    }
+
+    snap = metric_snapshot()
+    sqs.send_message(QueueUrl=queue_url, MessageBody=msg(inbox_id))  # a redelivery
+    assert await worker.run_once(pool, sqs, queue_url, sqs_settings) == 1
+    assert snap.changed() == {"webhook_worker_messages_total{result=duplicate}": 1}
+
+    async def down(pool_, message):
+        raise RuntimeError("down")
+
+    snap = metric_snapshot()
+    monkeypatch.setattr(worker, "process_one", down)
+    sqs.send_message(QueueUrl=queue_url, MessageBody=msg(inbox_id))
+    assert await worker.run_once(pool, sqs, queue_url, sqs_settings) == 0
+    assert snap.changed() == {"webhook_worker_messages_total{result=retried}": 1}
+
+
+async def test_refused_delete_is_counted(pool, sqs, queue_url, sqs_settings, metric_snapshot):
+    inbox_id = await store(pool, PAID)
+    sqs.send_message(QueueUrl=queue_url, MessageBody=msg(inbox_id))
+    message = sqs.receive_message(QueueUrl=queue_url, WaitTimeSeconds=2)["Messages"][0]
+    snap = metric_snapshot()
+    stale = {**message, "ReceiptHandle": "not-a-real-handle"}
+    assert worker.delete_batch(sqs, queue_url, [stale]) == [message["MessageId"]]
+    assert snap.changed() == {"webhook_worker_delete_refused_total": 1}
+
+
+async def test_dlq_depth_gauge_reads_the_dlq_and_run_worker_refreshes_it(
+    pool, sqs, queue_url, sqs_settings
+):
+    from prometheus_client import REGISTRY
+
+    dlq_url = sqs.get_queue_url(QueueName=sqs_settings.dlq_name)["QueueUrl"]
+    assert worker.refresh_dlq_depth(sqs, dlq_url) == 0
+    sqs.send_message(QueueUrl=dlq_url, MessageBody="x")
+    sqs.send_message(QueueUrl=dlq_url, MessageBody="y")
+    before = REGISTRY.get_sample_value("webhook_dlq_depth_checked_timestamp_seconds")
+
+    stop = asyncio.Event()
+    task = asyncio.create_task(worker.run_worker(pool, sqs, queue_url, sqs_settings, stop, dlq_url))
+    await asyncio.sleep(0.5)
+    stop.set()
+    await asyncio.wait_for(task, 5)
+    assert REGISTRY.get_sample_value("webhook_dlq_depth") == 2
+    assert REGISTRY.get_sample_value("webhook_dlq_depth_checked_timestamp_seconds") >= before
