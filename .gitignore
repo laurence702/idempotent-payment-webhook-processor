@@ -18,6 +18,7 @@ profiles.yml
 # Terraform state, plans, variables and local overrides (.terraform.lock.hcl stays tracked)
 *.tfstate
 *.tfstate.*
+terraform.tfstate.d/
 .terraform/
 *.tfvars
 *.tfvars.json

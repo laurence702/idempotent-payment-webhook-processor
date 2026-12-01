@@ -1,7 +1,7 @@
 # payment-webhook-processor
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
-.PHONY: help bootstrap preflight up down migrate test-fast test lint hygiene verify clean
+.PHONY: help bootstrap preflight up down migrate test-fast test tf-check lint hygiene verify clean
 
 help:  ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -37,7 +37,13 @@ test-fast:  ## Unit tests only (no docker, no network)
 	uv run pytest
 
 test:  ## Unit + integration (needs `make up`)
-	uv run pytest -m "not slow"
+	uv run pytest -m "not slow and not terraform"
+
+tf-check:  ## Terraform fmt, validate, then apply/compare/destroy on LocalStack (needs `make up`)
+	terraform -chdir=infra/terraform fmt -check -recursive
+	terraform -chdir=infra/terraform init -input=false -lockfile=readonly >/dev/null
+	terraform -chdir=infra/terraform validate
+	uv run pytest -m terraform
 
 lint:  ## ruff check and format check
 	uv run ruff check .
@@ -50,5 +56,5 @@ verify:  ## Done-check: must exit 0 only on a real end-to-end pass (S10)
 	@./scripts/verify.sh
 
 clean:  ## Remove caches (never touches docs/ or .env)
-	rm -rf .pytest_cache .ruff_cache verify-report load/results
+	rm -rf .pytest_cache .ruff_cache verify-report load/results infra/terraform/.terraform
 	find . -name __pycache__ -type d -prune -exec rm -rf {} +

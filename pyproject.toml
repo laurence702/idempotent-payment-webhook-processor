@@ -38,6 +38,7 @@ addopts = '-m "not slow and not integration"'
 markers = [
     "slow: long-running (load, soak, chaos)",
     "integration: needs docker (postgres, localstack)",
+    "terraform: needs the terraform CLI and localstack (make tf-check)",
 ]
 
 [dependency-groups]
