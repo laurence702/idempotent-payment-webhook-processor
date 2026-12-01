@@ -1,6 +1,6 @@
 # 0001. Stack and the three early decisions
 
-Status: decisions 1, 3, 4 and 5 settled (2026-11-22); decision 6 settled (2026-11-23); decisions 7 and 8 settled (2026-12-01); decision 9 proposed (2026-12-01);
+Status: decisions 1, 3, 4 and 5 settled (2026-11-22); decision 6 settled (2026-11-23); decisions 7 and 8 settled (2026-12-01); decision 9 settled (2026-12-01);
 decision 2 open until S9 measurement
 
 ## Context
@@ -61,7 +61,7 @@ Python 3.12+, FastAPI, raw SQL (no ORM), Postgres 16, SQS via LocalStack.
   visibility to a full-jitter exponential delay (`worker_backoff_*`); after `max_receive_count`
   receives SQS moves it to the DLQ. A refused `delete_message_batch` entry is logged and left to be
   redelivered, which the ledger constraint absorbs.
-- **Decision 9, metrics and logs (S7, 2026-12-01, proposed):** `prometheus_client` with its
+- **Decision 9, metrics and logs (S7, 2026-12-01, settled 2026-12-01):** `prometheus_client` with its
   default in-process registry. The receiver serves `/metrics` on its own port; the relay and the
   worker, which have no HTTP server, each start the library's exposition server on a separate
   port bound to loopback by default, since the endpoint has no auth. Poison is counted from the
