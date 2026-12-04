@@ -52,9 +52,10 @@ lint:  ## ruff check and format check
 hygiene:  ## Publish-safety scan: no private or secret-shaped content tracked
 	@./scripts/hygiene.sh
 
-verify:  ## Done-check: exits 0 only on a real end-to-end pass (writes verify-report/summary.md)
+verify:  ## Done-check: exits 0 only on a real end-to-end pass (records each run in verify-report/runs/)
 	@./scripts/verify.sh
 
-clean:  ## Remove caches (never touches docs/ or .env)
-	rm -rf .pytest_cache .ruff_cache verify-report load/results infra/terraform/.terraform
+clean:  ## Remove caches (keeps docs/, .env and verify-report/runs/)
+	rm -rf .pytest_cache .ruff_cache load/results infra/terraform/.terraform
+	[ ! -d verify-report ] || find verify-report -mindepth 1 -maxdepth 1 ! -name runs -exec rm -rf {} +
 	find . -name __pycache__ -type d -prune -exec rm -rf {} +

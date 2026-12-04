@@ -89,7 +89,7 @@ Needs Docker and [uv](https://docs.astral.sh/uv/) (plus `k6` and `terraform` for
 make bootstrap   # creates .env with generated signing secret and database password
 make up          # Postgres 16.6 and LocalStack 3.8.1 (SQS)
 make test        # unit and integration tests
-make verify      # full end-to-end done-check -> verify-report/summary.md
+make verify      # full end-to-end done-check -> verify-report/runs/<run-id>/
 ```
 
 To run the receiver manually and send a signed synthetic event (run twice to see `duplicate`):
@@ -108,7 +108,7 @@ make test-fast   # 123 unit tests (no Docker, no network)
 make test        # unit + integration tests (needs make up)
 make tf-check    # Terraform fmt, validate, apply/compare/destroy on LocalStack
 make hygiene     # publish-safety scan over tracked files and git history
-make verify      # end-to-end done-check writing verify-report/summary.md
+make verify      # end-to-end done-check, one record per run in verify-report/runs/
 ```
 
 ## Correctness guarantees

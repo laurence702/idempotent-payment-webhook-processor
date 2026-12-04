@@ -8,14 +8,38 @@ cd "$ROOT_DIR"
 REPORT_DIR="verify-report"
 mkdir -p "$REPORT_DIR/race-1" "$REPORT_DIR/load-100k" "$REPORT_DIR/mixed-1k"
 
+RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$(git rev-parse --short HEAD)"
+RUN_DIR="$REPORT_DIR/runs/$RUN_ID"
+TREE_STATE=clean
+[ -z "$(git status --porcelain)" ] || TREE_STATE=dirty
+mkdir -p "$REPORT_DIR/runs"
+mkdir "$RUN_DIR"
+# Latest-run artifacts are removed so a failed run never archives an earlier run's results.
+rm -f "$REPORT_DIR"/summary.md "$REPORT_DIR"/k6-100k* "$REPORT_DIR"/*.log
+
+# One record per run, passed or failed; existing records are never overwritten.
+archive_run() {
+  local rc=$1 f result=FAIL
+  [ "$rc" -eq 0 ] && result=PASS
+  for f in "$REPORT_DIR"/summary.md "$REPORT_DIR"/k6-100k* "$REPORT_DIR"/*.log; do
+    [ -f "$f" ] && cp "$f" "$RUN_DIR/"
+  done
+  printf 'run_id=%s\nresult=%s\nexit_code=%s\ncommit=%s\ntree=%s\n%s\n' \
+    "$RUN_ID" "$result" "$rc" "$(git rev-parse --short HEAD)" "$TREE_STATE" \
+    "${HOST_LINE:-host: unknown}" >"$RUN_DIR/run.txt"
+  echo "run record -> $RUN_DIR ($result)"
+}
+
 PIDS=()
 cleanup() {
+  local rc=$?
   for pid in "${PIDS[@]:-}"; do
     if kill -0 "$pid" 2>/dev/null; then
       kill "$pid" 2>/dev/null || true
       wait "$pid" 2>/dev/null || true
     fi
   done
+  archive_run "$rc"
 }
 trap cleanup EXIT
 
@@ -231,6 +255,7 @@ fail_rate = k6["metrics"]["http_req_failed"]["value"]
 
 print(f"""# Verification Summary
 
+- Run id: \`$RUN_ID\` (tree $TREE_STATE)
 - Timestamp (UTC): $RUN_TS
 - Branch / Commit: \`$GIT_BRANCH\` (\`$GIT_SHA\`)
 - Environment: $HOST_LINE
