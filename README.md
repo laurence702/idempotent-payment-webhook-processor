@@ -1,7 +1,7 @@
 # idempotent-payment-webhook-processor
 
-[![tests](https://github.com/laurence702/payment-webhook-processor/actions/workflows/tests.yml/badge.svg)](https://github.com/laurence702/payment-webhook-processor/actions/workflows/tests.yml)
-[![quality](https://github.com/laurence702/payment-webhook-processor/actions/workflows/quality.yml/badge.svg)](https://github.com/laurence702/payment-webhook-processor/actions/workflows/quality.yml)
+[![tests](https://github.com/laurence702/idempotent-payment-webhook-processor/actions/workflows/tests.yml/badge.svg)](https://github.com/laurence702/idempotent-payment-webhook-processor/actions/workflows/tests.yml)
+[![quality](https://github.com/laurence702/idempotent-payment-webhook-processor/actions/workflows/quality.yml/badge.svg)](https://github.com/laurence702/idempotent-payment-webhook-processor/actions/workflows/quality.yml)
 ![Python](https://img.shields.io/badge/Python-3.12+-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.165.0-009688?logo=fastapi&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16.6-4169E1?logo=postgresql&logoColor=white)
