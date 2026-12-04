@@ -21,8 +21,9 @@ Python 3.12+, FastAPI, raw SQL (no ORM), Postgres 16, SQS via LocalStack.
   depends on per-statement snapshots.
 - **Decision 2, uvicorn workers (S9, 2026-12-01, proposed):** Keep 1 uvicorn worker by default
   (multi-process `/metrics` aggregation is not set up, per decision 9). S9 measured 1 worker
-  handling 24,342 unique events up to 900 RPS with 0% errors and p95 88.59 ms (156 dropped
-  iterations at the 1,200 RPS stage; sequential worker drained in 34.88 s). Pool arithmetic:
+  on a ramp from 100 to 1,200 RPS (24,342 unique events) with 0% errors and a whole-run p95 of
+  88.59 ms, with 156 dropped iterations at the 1,200 RPS stage (sequential worker drained in
+  34.88 s). Pool arithmetic:
   `(api_workers * db_pool_max) + relay_pool_max + worker_pool_max <= postgres_max_connections - 10`.
   With `db_pool_max=20` and `postgres_max_connections=100`, 1 API worker uses at most 60
   connections (20 + 20 + 20) and 2 workers use 80, leaving headroom of 10.
@@ -51,6 +52,10 @@ Python 3.12+, FastAPI, raw SQL (no ORM), Postgres 16, SQS via LocalStack.
   `provider` and `event_id` from the inbox row, never from the message; inbox retention must
   exceed queue plus DLQ retention (SQS maximum 14 days) and pruning skips rows still `received`.
   Revisit only if a consumer appears that cannot reach the database.
+  Update 2026-12-04: AWS raised the SQS maximum message size from 256 KB to 1 MiB in August 2025
+  (https://aws.amazon.com/about-aws/whats-new/2025/08/amazon-sqs-max-payload-size-1mib), so the
+  size-limit reason above no longer holds. The decision stands on the other reasons: no payload
+  copies in the queue or DLQ, and a database round trip that happens either way.
 - **Decision 7, receiver on InvariantViolation (S6, 2026-11-23, settled 2026-12-01):** answer 500 with a
   generic body and log the exception, nothing recorded. Not 503: that status means "busy, retry
   soon" and would hide a bug or a wrong isolation level inside capacity alerts. The provider
