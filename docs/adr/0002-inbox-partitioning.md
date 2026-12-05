@@ -23,6 +23,10 @@ Option a. It keeps the idempotency guarantee in one constraint and one table. Re
 not delete rows younger than the longest period in which a provider may redeliver an event,
 because `store.claim_event` treats a missing row as "never seen".
 
+Update 2026-12-05: pruning is `prune.py` (`make prune`), with a 30-day floor and only for applied
+events. The ledger is never pruned, so an event redelivered after its inbox row is gone is stored
+again but not booked again.
+
 ## Not yet measured
 
 Bloat and vacuum cost at millions of rows. S9 records the inbox size and autovacuum behaviour

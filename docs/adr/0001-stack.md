@@ -1,7 +1,8 @@
 # 0001. Stack and the three early decisions
 
 Status: decisions 1, 3, 4 and 5 settled (2026-11-22); decision 6 settled (2026-11-23); decisions 7, 8, 9 and 10 settled (2026-12-01);
-decision 2 measured in S9 (2026-12-01), proposed 1 worker default
+decision 2 measured in S9 (2026-12-01), proposed 1 worker default; decisions 11 and 12 proposed
+(2026-12-05)
 
 ## Context
 
@@ -84,6 +85,7 @@ Python 3.12+, FastAPI, raw SQL (no ORM), Postgres 16, SQS via LocalStack.
   cannot be logged by accident. Not covered: several uvicorn workers in one container (each has
   its own registry; needs `prometheus_client` multi-process mode, tied to open decision 2) and
   request latency histograms (S9 measures latency with the load tools).
+  Update 2026-12-05: the receiver no longer serves `/metrics` on the public app; see decision 12.
 - **Decision 10, queue infrastructure (S8, 2026-12-01, settled 2026-12-01):** `infra/terraform`
   declares the DLQ (14-day retention, the SQS maximum) and the main queue with a redrive policy,
   with the AWS provider pinned to 6.74.0. SQS keeps a message's original enqueue time when it moves
@@ -99,6 +101,24 @@ Python 3.12+, FastAPI, raw SQL (no ORM), Postgres 16, SQS via LocalStack.
   it for local runs, and in a Terraform-managed deployment have the relay and worker look queues up
   by name and never call `create_queue`, so the processes need no permission to change
   infrastructure. The look-up-only mode is not built yet, since nothing is deployed.
+
+- **Decision 11, ledger effects keyed by object (2026-12-05, proposed):** deduplicating on the event
+  id alone credited one payment twice when two events with different ids reported it, which providers
+  document as possible (https://docs.stripe.com/webhooks). It also booked each `charge.refunded`
+  running total as a new amount, so refunds of 300 then 200 were booked as 800. The ledger now stores
+  the object id and the object's total after each entry: one credit per payment intent, and a refund
+  books the difference from the highest total already booked, so order does not matter. A per-object
+  advisory lock serialises the read and the insert; partial unique indexes are the backstop. A second
+  event that disagrees on amount, account or currency is quarantined as `object_conflict`. Cost: one
+  lock and one indexed read per event. Not covered: linking a refund to its payment.
+- **Decision 12, recovery and retention (2026-12-05, proposed):** a message that reached the DLQ or
+  expired left its event `received` for good, and a provider redelivery was answered `duplicate`. The
+  relay now marks unpublished any event sent more than `relay_requeue_after_seconds` (900) ago and
+  still `received`, up to `relay_max_publishes` (5) sends, then reports it in `webhook_inbox_stuck`.
+  Re-sending is safe because of decisions 8 and 11. Chosen over re-queueing on provider redelivery,
+  which depends on the provider still retrying. `prune.py` deletes applied events and quarantine rows
+  older than a given age (floor 30 days). The receiver's metrics moved to their own port, and the SQS
+  client has explicit timeouts because the relay holds row locks during the call.
 
 ## What is deliberately excluded
 
