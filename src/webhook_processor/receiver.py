@@ -1,7 +1,9 @@
-"""FastAPI app. POST /webhooks/stripe (Stripe-shaped, synthetic), /healthz, /readyz, /metrics.
+"""FastAPI app. POST /webhooks/stripe (Stripe-shaped, synthetic), /healthz, /readyz.
 
 Ack means "durably recorded", NOT "processed" (invariant 4): a 2xx is sent only after the inbox
 and outbox rows have committed. The worker applies the event to the ledger later.
+
+Metrics are served on a separate port (``receiver_metrics_port``), not by this app.
 
 Run with ``uvicorn --factory webhook_processor.receiver:create_app``.
 """
@@ -13,14 +15,14 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, FastAPI, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse
 from psycopg import OperationalError
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from webhook_processor.config import Settings, get_settings
 from webhook_processor.db import create_pool, transaction
 from webhook_processor.logs import configure_logging
-from webhook_processor.metrics import receiver_requests, render
+from webhook_processor.metrics import receiver_requests, serve
 from webhook_processor.schemas import MalformedEvent, UnsupportedEventType, parse_event
 from webhook_processor.signature import SignatureError, verify_signature
 from webhook_processor.store import (
@@ -220,21 +222,16 @@ async def readyz(pool: PoolDep) -> JSONResponse:
     return JSONResponse({"status": "ready"})
 
 
-@router.get("/metrics")
-async def metrics() -> Response:
-    """Prometheus exposition for this process. No auth: expose it on a private network only."""
-    body, content_type = render()
-    return Response(body, media_type=content_type)
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_logging(settings.log_level)
     app.state.pool = await create_pool(settings)
+    stop_metrics = serve(settings.metrics_host, settings.receiver_metrics_port)
     try:
         yield
     finally:
+        stop_metrics()
         await app.state.pool.close()
 
 

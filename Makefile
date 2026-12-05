@@ -1,7 +1,7 @@
 # payment-webhook-processor
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
-.PHONY: help bootstrap preflight up down migrate test-fast test tf-check lint hygiene verify clean
+.PHONY: help bootstrap preflight up down migrate prune test-fast test tf-check lint hygiene verify clean
 
 help:  ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -32,6 +32,9 @@ down:  ## Stop everything
 
 migrate:  ## Apply migrations/*.sql in order
 	PYTHONPATH=src uv run python -m webhook_processor.migrate
+
+prune:  ## Delete applied events and quarantine rows older than DAYS (default 90, minimum 30)
+	PYTHONPATH=src uv run python -m webhook_processor.prune --older-than-days $(or $(DAYS),90)
 
 test-fast:  ## Unit tests only (no docker, no network)
 	uv run pytest

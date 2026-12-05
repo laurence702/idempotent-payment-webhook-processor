@@ -285,12 +285,8 @@ async def test_database_down_counts_unavailable(settings, make_client, metric_sn
     assert snap.changed() == {"webhook_receiver_requests_total{outcome=unavailable}": 1}
 
 
-async def test_metrics_endpoint_serves_prometheus_text(client):
-    await post(client, raw_of(EVENT))
-    resp = await client.get("/metrics")
-    assert resp.status_code == 200
-    assert resp.headers["content-type"].startswith("text/plain")
-    assert 'webhook_receiver_requests_total{outcome="accepted"}' in resp.text
+async def test_the_public_app_does_not_serve_metrics(client):
+    assert (await client.get("/metrics")).status_code == 404
 
 
 async def test_each_delivery_logs_one_line_with_event_id_and_no_body_or_signature(client, caplog):

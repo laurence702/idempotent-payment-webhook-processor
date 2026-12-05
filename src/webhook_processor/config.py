@@ -48,6 +48,12 @@ class Settings(BaseSettings):
     relay_batch_size: int = Field(10, ge=1, le=10)
     # Idle sleep between empty polls; each sleep is jittered to 0.5x to 1.5x of this value.
     relay_poll_interval_seconds: float = Field(0.5, gt=0, le=60)
+    # An event still unapplied this long after it was sent is sent again. Keep it well above the
+    # time max_receive_count retries take, or healthy events are queued twice (harmless, wasted).
+    relay_requeue_after_seconds: int = Field(900, ge=1, le=86_400)
+    relay_requeue_check_seconds: float = Field(30.0, gt=0, le=3600)
+    # Sends per event, the first included. After that it stays 'received' and is counted as stuck.
+    relay_max_publishes: int = Field(5, ge=1, le=100)
     worker_batch_size: int = Field(10, ge=1, le=10)  # receive_message caps at 10
     # Long-poll length. SIGTERM waits at most this long, so keep it well under the stop grace.
     worker_wait_seconds: int = Field(5, ge=0, le=20)
@@ -57,9 +63,10 @@ class Settings(BaseSettings):
     worker_backoff_cap_seconds: int = Field(60, ge=1, le=900)
 
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
-    # Relay and worker metrics servers; 0 disables one. Loopback by default: the endpoint has no
-    # auth, so binding wider (e.g. 0.0.0.0 in a container) is a deliberate deployment choice.
+    # Metrics servers, separate from the public app; 0 disables one. Loopback by default: they
+    # have no auth, so binding wider (e.g. 0.0.0.0 in a container) is a deliberate choice.
     metrics_host: str = "127.0.0.1"
+    receiver_metrics_port: int = Field(9100, ge=0, le=65535)
     relay_metrics_port: int = Field(9101, ge=0, le=65535)
     worker_metrics_port: int = Field(9102, ge=0, le=65535)
     # One get_queue_attributes call per interval refreshes webhook_dlq_depth.

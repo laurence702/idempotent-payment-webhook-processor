@@ -1,8 +1,10 @@
 """Prometheus metrics for the receiver, relay and worker (ADR 0001 decision 9).
 
-One process-wide registry per process. The receiver serves it at ``/metrics``; the relay and the
-worker have no HTTP server, so each starts a small exposition server on its own port.
+One registry per process. The receiver, relay and worker each serve it from a small exposition
+server on their own port, so nothing about metrics is reachable on the public webhook port.
 """
+
+from collections.abc import Callable
 
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
@@ -49,6 +51,15 @@ relay_pass_failures = Counter(
     "Relay passes that raised and rolled back (database or SQS call error).",
 )
 
+relay_requeued = Counter(
+    "webhook_relay_requeued",
+    "Events sent long ago, still unapplied, that the relay marked to be sent again.",
+)
+inbox_stuck = Gauge(
+    "webhook_inbox_stuck",
+    "Unapplied events out of automatic retries at the relay's last sweep; each needs a person.",
+)
+
 worker_messages = Counter(
     "webhook_worker_messages",
     "Messages handled by the worker, by result. 'retried' means rolled back and left for "
@@ -81,7 +92,16 @@ def render() -> tuple[bytes, str]:
     return generate_latest(REGISTRY), CONTENT_TYPE_LATEST
 
 
-def serve(host: str, port: int) -> None:
-    """Start the exposition server on a daemon thread. Port 0 disables it."""
-    if port:
-        start_http_server(port, addr=host)
+def serve(host: str, port: int) -> Callable[[], None]:
+    """Start the exposition server on a daemon thread and return a function that stops it.
+    Port 0 disables it."""
+    if not port:
+        return lambda: None
+    server, thread = start_http_server(port, addr=host)
+
+    def stop() -> None:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+    return stop

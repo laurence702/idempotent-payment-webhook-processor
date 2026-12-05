@@ -18,6 +18,8 @@ FIELDS = (
     "outbox_id",
     "message_id",
     "count",
+    "requeued",
+    "stuck",
     "code",
 )
 

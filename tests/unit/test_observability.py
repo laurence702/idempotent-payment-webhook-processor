@@ -1,6 +1,11 @@
 import json
 import logging
+import socket
 import sys
+import urllib.error
+import urllib.request
+
+import pytest
 
 from webhook_processor import metrics
 from webhook_processor.logs import JsonFormatter, configure_logging
@@ -63,6 +68,8 @@ def test_every_labelled_series_is_exposed_at_zero_before_any_traffic():
         "webhook_relay_published_total",
         "webhook_relay_rejected_total",
         "webhook_relay_pass_failures_total",
+        "webhook_relay_requeued_total",
+        "webhook_inbox_stuck",
         "webhook_worker_delete_refused_total",
         "webhook_dlq_depth",
     ):
@@ -71,11 +78,31 @@ def test_every_labelled_series_is_exposed_at_zero_before_any_traffic():
 
 def test_serve_with_port_zero_starts_nothing(monkeypatch):
     calls = []
-    monkeypatch.setattr(metrics, "start_http_server", lambda *a, **k: calls.append(a))
-    metrics.serve("127.0.0.1", 0)
+
+    def fake(*args, **kwargs):
+        calls.append(args)
+        return None, None
+
+    monkeypatch.setattr(metrics, "start_http_server", fake)
+    metrics.serve("127.0.0.1", 0)()
     assert calls == []
     metrics.serve("127.0.0.1", 9999)
     assert calls == [(9999,)]
+
+
+def test_the_metrics_server_serves_the_registry_and_stops():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    stop = metrics.serve("127.0.0.1", port)
+    url = f"http://127.0.0.1:{port}/metrics"
+    try:
+        with urllib.request.urlopen(url) as resp:  # noqa: S310
+            assert b"webhook_receiver_requests_total" in resp.read()
+    finally:
+        stop()
+    with pytest.raises(urllib.error.URLError):
+        urllib.request.urlopen(url, timeout=2)  # noqa: S310
 
 
 def test_created_series_are_not_exposed():

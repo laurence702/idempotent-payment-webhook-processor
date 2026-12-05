@@ -1,7 +1,8 @@
 """Outbox relay. Moves outbox rows from Postgres to SQS, at-least-once.
 
 Message shape is ADR 0001 decision 6: thin, ``{"inbox_id", "provider", "event_id"}``. The worker
-re-reads ``webhook_inbox.raw_body`` inside its own transaction.
+re-reads ``webhook_inbox.raw_body`` inside its own transaction. The relay also re-queues events
+that were sent but never applied (``requeue_stale``).
 """
 
 import asyncio
@@ -10,6 +11,7 @@ import json
 import logging
 import random
 import signal
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -84,9 +86,57 @@ def publish_batch(sqs: Any, queue_url: str, rows: list[OutboxRow]) -> list[int]:
 
 async def mark_published(conn: AsyncConnection, outbox_ids: list[int]) -> None:
     await conn.execute(
-        "UPDATE outbox SET published_at = now() WHERE id = ANY(%s)",
+        "UPDATE outbox SET published_at = now(), publish_count = publish_count + 1 "
+        "WHERE id = ANY(%s)",
         (outbox_ids,),
     )
+
+
+REQUEUE_BATCH_LIMIT = 100
+
+
+async def requeue_stale(conn: AsyncConnection, settings: Settings) -> int:
+    """Mark unpublished again the events sent long ago and still not applied: their message
+    reached the DLQ or expired. Sending one twice is safe, the ledger books it once."""
+    cur = await conn.execute(
+        "UPDATE outbox SET published_at = NULL WHERE id IN ("
+        " SELECT o.id FROM webhook_inbox i JOIN outbox o ON o.inbox_id = i.id"
+        " WHERE i.status = 'received' AND o.publish_count < %s"
+        " AND o.published_at < now() - make_interval(secs => %s)"
+        " ORDER BY i.id LIMIT %s FOR UPDATE OF o SKIP LOCKED)",
+        (
+            settings.relay_max_publishes,
+            settings.relay_requeue_after_seconds,
+            REQUEUE_BATCH_LIMIT,
+        ),
+    )
+    return cur.rowcount
+
+
+async def count_stuck(conn: AsyncConnection, settings: Settings) -> int:
+    """Events out of automatic retries and still not applied: these need a person."""
+    cur = await conn.execute(
+        "SELECT count(*) FROM webhook_inbox i JOIN outbox o ON o.inbox_id = i.id "
+        "WHERE i.status = 'received' AND o.publish_count >= %s "
+        "AND o.published_at < now() - make_interval(secs => %s)",
+        (settings.relay_max_publishes, settings.relay_requeue_after_seconds),
+    )
+    return (await cur.fetchone())[0]
+
+
+async def sweep_stuck(pool: AsyncConnectionPool, settings: Settings) -> int:
+    """One sweep: re-queue stale events, refresh the stuck gauge; return how many were re-queued."""
+    async with transaction(pool) as conn:
+        requeued = await requeue_stale(conn, settings)
+        stuck = await count_stuck(conn, settings)
+    metrics.relay_requeued.inc(requeued)
+    metrics.inbox_stuck.set(stuck)
+    if requeued or stuck:
+        log.warning(
+            "unapplied events found",
+            extra={"requeued": requeued, "stuck": stuck},
+        )
+    return requeued
 
 
 async def run_once(pool: AsyncConnectionPool, sqs: Any, queue_url: str, settings: Settings) -> int:
@@ -123,8 +173,16 @@ async def run_forever(
 ) -> None:
     """Loop until ``stop`` is set. A batch in progress always finishes; ``stop`` is read between
     batches only. Sleeps (jittered, so replicas do not poll in step) when a pass publishes
-    nothing or fails; a pass that publishes rows loops again at once."""
+    nothing or fails; a pass that publishes rows loops again at once. Stale events are swept
+    at most every ``relay_requeue_check_seconds``."""
+    next_sweep = 0.0
     while not stop.is_set():
+        if time.monotonic() >= next_sweep:
+            next_sweep = time.monotonic() + settings.relay_requeue_check_seconds
+            try:
+                await sweep_stuck(pool, settings)
+            except Exception:
+                log.warning("stale event sweep failed", exc_info=True)
         try:
             published = await run_once(pool, sqs, queue_url, settings)
         except Exception:
