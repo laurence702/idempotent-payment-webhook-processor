@@ -12,7 +12,7 @@ _REDACTION_WINDOW = 512  # redact before cutting, so a digit run straddling the 
 _LONG_DIGITS = re.compile(r"\d{12,}")  # card-number shaped; ids and amounts are shorter
 _MAX_EVENT_ID_CHARS = 128
 
-QuarantineReason = Literal["payload_conflict", "malformed", "poison"]
+QuarantineReason = Literal["payload_conflict", "malformed", "poison", "object_conflict"]
 
 
 class ClaimResult(StrEnum):

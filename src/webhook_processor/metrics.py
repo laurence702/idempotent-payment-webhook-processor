@@ -28,7 +28,7 @@ RECEIVER_OUTCOMES = (
     "unavailable",
     "internal_error",
 )
-WORKER_RESULTS = ("processed", "duplicate", "poison", "retried")
+WORKER_RESULTS = ("processed", "duplicate", "conflict", "poison", "retried")
 
 receiver_requests = Counter(
     "webhook_receiver_requests",
@@ -52,7 +52,7 @@ relay_pass_failures = Counter(
 worker_messages = Counter(
     "webhook_worker_messages",
     "Messages handled by the worker, by result. 'retried' means rolled back and left for "
-    "redelivery; 'poison' means written to quarantine and deleted (never reaches the DLQ).",
+    "redelivery; 'poison' and 'conflict' mean written to quarantine and deleted (never the DLQ).",
     ["result"],
 )
 worker_delete_refused = Counter(

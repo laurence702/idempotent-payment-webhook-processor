@@ -6,8 +6,9 @@ type-strict (no coercion), because they decide where money goes.
 
 Subset limits, stated so they are not mistaken for full Stripe support:
   * ``customer`` is required (it becomes the ledger account); real events may carry null.
-  * ``charge.refunded`` uses ``amount_refunded`` as the amount of this event. Real Stripe
-    reports a running total per charge; cumulative partial refunds are not modelled.
+  * ``charge.refunded`` carries ``amount_refunded``, the charge's running refunded total. The
+    worker books only the part not yet booked, so partial and out-of-order events add up.
+  * Refunds are not linked to the payment they refund.
   * Only USD, EUR, GBP and NGN are accepted. All four have two decimal places, so one minor
     unit is always 1/100 of the major unit and no per-currency exponent table is needed.
 """
@@ -54,9 +55,14 @@ class UnsupportedEventType(Exception):
 
 @dataclass(frozen=True)
 class LedgerEffect:
-    """What an event does to the ledger. ``amount_minor`` is signed: refunds are negative."""
+    """What an event says about one object. ``amount_minor`` is signed: refunds are negative.
+
+    For a payment it is the amount to book. For a refund it is minus the charge's running
+    refunded total, and the worker books the difference from what is already recorded.
+    """
 
     event_id: str
+    object_id: str
     account_id: str
     amount_minor: int
     currency: str
@@ -115,6 +121,7 @@ class PaymentIntentSucceeded(_Strict):
         obj = self.data.object
         return LedgerEffect(
             event_id=self.id,
+            object_id=obj.id,
             account_id=obj.customer,
             amount_minor=obj.amount,
             currency=obj.currency,
@@ -132,6 +139,7 @@ class ChargeRefunded(_Strict):
         obj = self.data.object
         return LedgerEffect(
             event_id=self.id,
+            object_id=obj.id,
             account_id=obj.customer,
             amount_minor=-obj.amount_refunded,
             currency=obj.currency,

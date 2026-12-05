@@ -65,6 +65,80 @@ async def test_refund_becomes_a_negative_ledger_row(pool):
     assert await ledger(pool) == [("stripe", "evt_2", "c2", -300, "EUR")]
 
 
+def paid(event_id: str, amount: int = 1250, customer: str = "cus_1") -> dict:
+    obj = {"id": "pi_1", "amount": amount, "currency": "usd", "customer": customer}
+    return {**PAID, "id": event_id, "data": {"object": obj}}
+
+
+def refunded(event_id: str, running_total: int) -> dict:
+    obj = {"id": "ch_1", "amount_refunded": running_total, "currency": "eur", "customer": "c2"}
+    return {**REFUND, "id": event_id, "data": {"object": obj}}
+
+
+async def apply(pool, payload: dict) -> worker.HandleResult:
+    inbox_id = await store(pool, payload)
+    return await handle(pool, msg(inbox_id, event_id=payload["id"]))
+
+
+async def amounts(pool) -> list[int]:
+    return [row[3] for row in await ledger(pool)]
+
+
+async def inbox_statuses(pool) -> list[str]:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT status FROM webhook_inbox ORDER BY id")
+        return [row[0] for row in await cur.fetchall()]
+
+
+async def test_two_event_ids_for_one_payment_credit_it_once(pool):
+    assert await apply(pool, paid("evt_a")) is worker.HandleResult.PROCESSED
+    assert await apply(pool, paid("evt_b")) is worker.HandleResult.DUPLICATE
+    assert await amounts(pool) == [1250]
+    assert await inbox_statuses(pool) == ["processed", "processed"]
+
+
+@pytest.mark.parametrize("second", [paid("evt_b", amount=9999), paid("evt_b", customer="cus_2")])
+async def test_a_second_event_that_disagrees_about_the_payment_is_quarantined(pool, second):
+    await apply(pool, paid("evt_a"))
+    assert await apply(pool, second) is worker.HandleResult.CONFLICT
+    assert await amounts(pool) == [1250]
+    assert await inbox_statuses(pool) == ["processed", "quarantined"]
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT reason, event_id FROM quarantine")
+        assert await cur.fetchall() == [("object_conflict", "evt_b")]
+
+
+async def test_partial_refunds_book_only_the_new_part_of_the_running_total(pool):
+    assert await apply(pool, refunded("evt_r1", 300)) is worker.HandleResult.PROCESSED
+    assert await apply(pool, refunded("evt_r2", 500)) is worker.HandleResult.PROCESSED
+    assert await amounts(pool) == [-300, -200]
+
+
+async def test_refund_totals_arriving_out_of_order_end_at_the_highest_total(pool):
+    assert await apply(pool, refunded("evt_r2", 500)) is worker.HandleResult.PROCESSED
+    assert await apply(pool, refunded("evt_r1", 300)) is worker.HandleResult.DUPLICATE
+    assert await apply(pool, refunded("evt_r3", 500)) is worker.HandleResult.DUPLICATE
+    assert await amounts(pool) == [-500]
+
+
+@pytest.mark.parametrize("totals", [[300] * 20, list(range(100, 2100, 100))])
+async def test_concurrent_events_about_one_charge_never_over_refund(pool, totals):
+    ids = [await store(pool, refunded(f"evt_c{i}", total)) for i, total in enumerate(totals)]
+    await asyncio.gather(
+        *(handle(pool, msg(inbox_id, event_id=f"evt_c{i}")) for i, inbox_id in enumerate(ids))
+    )
+    assert sum(await amounts(pool)) == -max(totals)
+
+
+async def test_concurrent_events_for_one_payment_credit_it_once(pool, count):
+    ids = [await store(pool, paid(f"evt_p{i}")) for i in range(20)]
+    results = await asyncio.gather(
+        *(handle(pool, msg(inbox_id, event_id=f"evt_p{i}")) for i, inbox_id in enumerate(ids))
+    )
+    assert results.count(worker.HandleResult.PROCESSED) == 1
+    assert await count(pool, "ledger_entries") == 1
+
+
 async def test_worker_trusts_the_inbox_row_not_the_message(pool):
     inbox_id = await store(pool, PAID)
     await handle(pool, msg(inbox_id, provider="evil", event_id="evt_other"))

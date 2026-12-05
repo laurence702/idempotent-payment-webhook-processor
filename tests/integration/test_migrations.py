@@ -4,7 +4,7 @@ import psycopg
 import pytest
 from psycopg import errors
 
-from webhook_processor.migrate import MigrationError, apply_migrations
+from webhook_processor.migrate import MigrationError, apply_migrations, migration_files
 
 pytestmark = pytest.mark.integration
 
@@ -18,9 +18,10 @@ async def _execute(pool, sql, params=()):
 
 def _ledger(amount, currency="USD", event_id="evt_1"):
     return (
-        "INSERT INTO ledger_entries (provider, event_id, account_id, amount_minor, currency) "
-        "VALUES ('stripe', %s, 'cus_1', %s, %s)",
-        (event_id, amount, currency),
+        "INSERT INTO ledger_entries "
+        "(provider, event_id, account_id, amount_minor, currency, object_id, object_total_minor) "
+        "VALUES ('stripe', %s, 'cus_1', %s, %s, %s, abs(%s::bigint))",
+        (event_id, amount, currency, f"obj_{event_id}", amount),
     )
 
 
@@ -97,10 +98,38 @@ async def test_outbox_hot_query_can_use_the_partial_index(pool):
 
 def test_runner_is_idempotent_and_records_each_file_once(make_database):
     url = make_database()
-    assert apply_migrations(url) == ["001_init.sql"]
+    assert apply_migrations(url) == ["001_init.sql", "002_object_keys_and_recovery.sql"]
     assert apply_migrations(url) == []
     with psycopg.connect(url) as conn:
-        assert conn.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == 1
+        assert conn.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == 2
+
+
+def test_second_migration_backfills_object_keys_on_existing_rows(make_database, tmp_path):
+    url = make_database()
+    first, second = migration_files()
+    (tmp_path / first.name).write_text(first.read_text())
+    apply_migrations(url, tmp_path)
+    body = '{"data": {"object": {"id": "pi_old"}}}'
+    with psycopg.connect(url) as conn:
+        conn.execute(
+            "INSERT INTO webhook_inbox (provider, event_id, payload_hash, raw_body) "
+            "VALUES ('stripe', 'evt_old', %s, %s)",
+            (HASH, body),
+        )
+        for event_id in ("evt_old", "evt_pruned"):
+            conn.execute(
+                "INSERT INTO ledger_entries "
+                "(provider, event_id, account_id, amount_minor, currency) "
+                "VALUES ('stripe', %s, 'c', -5, 'USD')",
+                (event_id,),
+            )
+    (tmp_path / second.name).write_text(second.read_text())
+    assert apply_migrations(url, tmp_path) == [second.name]
+    with psycopg.connect(url) as conn:
+        rows = conn.execute(
+            "SELECT event_id, object_id, object_total_minor FROM ledger_entries ORDER BY id"
+        ).fetchall()
+    assert rows == [("evt_old", "pi_old", 5), ("evt_pruned", "evt_pruned", 5)]
 
 
 def test_runner_applies_in_order_and_refuses_an_edited_applied_file(make_database, tmp_path):

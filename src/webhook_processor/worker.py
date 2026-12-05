@@ -1,4 +1,4 @@
-"""SQS consumer. Applies each event's ledger effect once.
+"""SQS consumer. Applies each event's ledger effect once, per event id and per object.
 
 The message is thin (ADR 0001, decision 6): the worker reads the inbox row by id and takes
 provider and event_id from it, never from the message. A message is deleted only after the
@@ -23,7 +23,12 @@ from webhook_processor.config import Settings, load_settings
 from webhook_processor.db import create_pool, transaction
 from webhook_processor.logs import configure_logging
 from webhook_processor.queues import ensure_queues, make_sqs_client
-from webhook_processor.schemas import MalformedEvent, UnsupportedEventType, parse_event
+from webhook_processor.schemas import (
+    LedgerEffect,
+    MalformedEvent,
+    UnsupportedEventType,
+    parse_event,
+)
 from webhook_processor.store import quarantine
 
 log = logging.getLogger(__name__)
@@ -31,11 +36,21 @@ log = logging.getLogger(__name__)
 SQS_BATCH_LIMIT = 10  # receive_message and delete_message_batch both cap at 10
 _UNKNOWN_PROVIDER = "unknown"
 _MAX_PROVIDER_CHARS = 64
+_OBJECT_LOCK_SPACE = 1  # first key of the two-int advisory lock, one per (provider, object id)
+
+# The sign predicate is literal so the planner can use the matching partial unique index.
+_BOOKED_SQL = {
+    True: "SELECT max(object_total_minor), min(account_id), max(account_id), min(currency), "
+    "max(currency) FROM ledger_entries WHERE provider = %s AND object_id = %s AND amount_minor > 0",
+    False: "SELECT max(object_total_minor), min(account_id), max(account_id), min(currency), "
+    "max(currency) FROM ledger_entries WHERE provider = %s AND object_id = %s AND amount_minor < 0",
+}
 
 
 class HandleResult(StrEnum):
     PROCESSED = "processed"  # ledger row written, inbox marked processed
-    DUPLICATE = "duplicate"  # inbox already processed: a redelivery, nothing written
+    DUPLICATE = "duplicate"  # effect already booked (redelivery or second event): nothing written
+    CONFLICT = "conflict"  # contradicts what is booked for the object; recorded in quarantine
     POISON = "poison"  # can never succeed; recorded in quarantine, safe to delete
 
 
@@ -98,15 +113,58 @@ async def handle_message(conn: AsyncConnection, body: str) -> HandleResult:
         await quarantine(conn, provider, event_id, "poison", raw)
         return HandleResult.POISON
 
-    effect = event.ledger_effect()
-    await conn.execute(
-        "INSERT INTO ledger_entries (provider, event_id, account_id, amount_minor, currency) "
-        "VALUES (%s, %s, %s, %s, %s) "
-        "ON CONFLICT (provider, event_id) DO NOTHING",
-        (provider, event_id, effect.account_id, effect.amount_minor, effect.currency),
-    )
+    result = await _book(conn, provider, event.ledger_effect())
+    if result is HandleResult.CONFLICT:
+        await conn.execute(
+            "UPDATE webhook_inbox SET status = 'quarantined' WHERE id = %s", (inbox_id,)
+        )
+        await quarantine(conn, provider, event_id, "object_conflict", raw)
+        return result
     await conn.execute("UPDATE webhook_inbox SET status = 'processed' WHERE id = %s", (inbox_id,))
-    return HandleResult.PROCESSED
+    return result
+
+
+async def _book(conn: AsyncConnection, provider: str, effect: LedgerEffect) -> HandleResult:
+    """Write the part of ``effect`` not yet in the ledger.
+
+    The advisory lock serialises events about one object, so the read below sees every
+    committed entry for it (READ COMMITTED). The partial unique indexes are the backstop.
+    """
+    await conn.execute(
+        "SELECT pg_advisory_xact_lock(%s, hashtext(%s))",
+        (_OBJECT_LOCK_SPACE, f"{provider}:{effect.object_id}"),
+    )
+    is_payment = effect.amount_minor > 0
+    cur = await conn.execute(_BOOKED_SQL[is_payment], (provider, effect.object_id))
+    booked, account_low, account_high, currency_low, currency_high = await cur.fetchone()
+    total = abs(effect.amount_minor)
+    amount = effect.amount_minor
+    if booked is not None:
+        same_owner = account_low == account_high == effect.account_id
+        same_currency = currency_low == currency_high == effect.currency
+        if not (same_owner and same_currency):
+            return HandleResult.CONFLICT
+        if is_payment:
+            return HandleResult.DUPLICATE if total == booked else HandleResult.CONFLICT
+        if total <= booked:
+            return HandleResult.DUPLICATE  # an older or repeated running total
+        amount = -(total - booked)
+    cur = await conn.execute(
+        "INSERT INTO ledger_entries "
+        "(provider, event_id, account_id, amount_minor, currency, object_id, object_total_minor) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s) "
+        "ON CONFLICT (provider, event_id) DO NOTHING",
+        (
+            provider,
+            effect.event_id,
+            effect.account_id,
+            amount,
+            effect.currency,
+            effect.object_id,
+            total,
+        ),
+    )
+    return HandleResult.PROCESSED if cur.rowcount == 1 else HandleResult.DUPLICATE
 
 
 def backoff_seconds(receive_count: int, settings: Settings) -> int:
@@ -173,9 +231,9 @@ async def run_once(pool: AsyncConnectionPool, sqs: Any, queue_url: str, settings
                 )
             continue
         metrics.worker_messages.labels(result.value).inc()
-        if result is HandleResult.POISON:
+        if result in (HandleResult.POISON, HandleResult.CONFLICT):
             log.warning(
-                "message quarantined as poison",
+                "message quarantined",
                 extra={"message_id": message["MessageId"], "outcome": result.value},
             )
         done.append(message)

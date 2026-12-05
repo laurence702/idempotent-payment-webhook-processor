@@ -32,7 +32,7 @@ def main() -> None:
             "created": now,
             "data": {
                 "object": {
-                    "id": "pi_manual",
+                    "id": f"pi_{args.event_id}",
                     "amount": args.amount,
                     "currency": "usd",
                     "customer": "cus_manual",

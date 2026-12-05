@@ -60,7 +60,7 @@ def test_refund_parses_and_debits_with_negative_amount():
     event = parse_event(raw(REFUNDED))
     effect = event.ledger_effect()
     assert isinstance(event, ChargeRefunded)
-    assert (effect.amount_minor, effect.currency) == (-500, "NGN")
+    assert (effect.object_id, effect.amount_minor, effect.currency) == ("ch_1", -500, "NGN")
 
 
 @pytest.mark.parametrize("currency", ["usd", "USD", "eur", "gbp", "ngn"])
